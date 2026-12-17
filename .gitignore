@@ -1,0 +1,16 @@
+# Tudásanyag: mindenki a saját fájljaival dolgozik, ezért a gyujtemeny nem a repo
+# része. A tartalom a helyi gepeken van, ide nem toljuk fel (lasd AGENTS.md).
+# A knowledge/ a konvertalatlan PDF-eket is tartalmazza: az mv utan az archivumba
+# kerulnek, ezert a ket konyvtar egyutt a teljes tudanyag.
+knowledge/
+
+# Előállított fájlok: a pdf-prep írja, mindig újragenerálható a knowledge/ -ból.
+knowledge-txt/
+knowledge-all/
+pdf-archive/
+
+# A korábbi vLLM-os verzióból maradt modelltároló, CAG már nem használja.
+hf-cache/
+
+__pycache__/
+*.pyc

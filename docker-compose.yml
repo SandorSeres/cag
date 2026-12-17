@@ -1,0 +1,66 @@
+
+# A kontenerok a host felhasznalojanak UID-jével fusson, igy az altaluk letrejovo
+# fajlak (knowledge-txt/, pdf-archive/, knowledge-all/) nem root tulajdonuak.
+x-runas: &runas
+  user: "${CAG_UID:-1004}:${CAG_GID:-1004}"
+
+services:
+  # Egyszeri előkészítő Dockerben: a PDF-eket szöveggé alakítja, majd leáll.
+  # A cag-api csak a sikeres leállás után indul (service_completed_successfully).
+  # A knowledge/ ITT IRHATÓ: a konvertált PDF-et mv-vel teszi az archívumba, így nem
+  # marad kétszer a lemezen. A cag-api oldala (/knowledge-src) továbbra is :ro.
+  # Egy mount ettől még nem lehet egyszerre forrás és cél: a szöveg külön megy a
+  # knowledge-txt/-be, mert a tudányag-gyökér a gateway-nek read-only kell legyen.
+  pdf-prep:
+    build: ./pdf-prep
+    <<: *runas
+    environment:
+      - PDF_IN=/pdf-in
+      - TXT_OUT=/txt-out
+    volumes:
+      - ./knowledge:/pdf-in
+      - ./knowledge-txt:/txt-out
+      - ./pdf-archive:/archive
+
+  # Az LLM-t nem itt indítjuk: a már futó shared-local szerverhez kapcsolódunk
+  # (basalt-qwen38-spark-basalt-1 -> host:8013). Ne adjunk vllm szolgáltatást.
+  cag-api:
+    build: ./cag-api
+    <<: *runas
+    depends_on:
+      pdf-prep:
+        condition: service_completed_successfully
+    environment:
+      - LLM_URL=http://host.docker.internal:8013/v1
+      - LLM_MODEL=shared-local
+      # a .md/.txt forrás és a PDF-ekből konvertált szöveg is innen olvasható
+      - KNOWLEDGE_DIR=/knowledge-all
+      # a merge forrasai sorrendben: a kezelt szoveg elore, ra a konvertalt PDF
+      - MERGE_SOURCES=/knowledge-src:/knowledge-txt
+      # A shared-local 262144 tokenes ablaga nem a szuk keresztmetszet: a szerver egy
+      # slotos, igy a korlat a keres valasz idejet fogja meg. Merve: 39k token ~20s,
+      # 78k ~38s, 157k ~80s. A 100k ezzel ~50s, es ~28k tokent hagy valaszra.
+      - KNOWLEDGE_MAX_TOKENS=${KNOWLEDGE_MAX_TOKENS:-100000}
+      # A valasz es a gondolatmenet ugyanabbol a keretbol fizet (lasd app.py), ezert
+      # kulon adagoljuk. A meresi alapjan a `none` a legjobb alapertelmezett: a teljes
+      # 4096 a valaszra marad, es a valasz befejezodik (finish: stop). A tobbi beallitas
+      # 213-344 gondolkodasi tokent eszik el, igy a valasz felmarodik (finish: length).
+      # Ervenyes ertek: none|low|medium|high|max (a szerver ezeket fogadja el).
+      - CAG_MAX_TOKENS=${CAG_MAX_TOKENS:-4096}
+      - CAG_REASONING_EFFORT=${CAG_REASONING_EFFORT:-none}
+    volumes:
+      - ./knowledge:/knowledge-src:ro
+      - ./knowledge-txt:/knowledge-txt:ro
+      - .:/merge:ro
+      # Named volume: a Docker own-olja, a fenti user: jogot allit ra indulaskor,
+      # igy a merge bele tud irni. Host bind itt nem hasznalhato: a Docker a hianyzo
+      # bind celkonyvtarat rootkent hozza letre, igy a nem-root folyamat sohase irhatja.
+      - knowledge-all:/knowledge-all
+    ports:
+      # A 8080-at az open-webui foglalja, ezért a host oldal alapból 8091
+      - "${CAG_PORT:-8091}:8080"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+volumes:
+  knowledge-all:
