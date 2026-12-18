@@ -22,7 +22,8 @@ container that exits before the gateway starts.
 - `knowledge-txt/`, `pdf-archive/` — **generated**: converted text and archived originals.
   Keep both out of version control.
 
-Sources nest arbitrarily; the relative path labels each excerpt in the prompt.
+Sources nest arbitrarily; each document gets a stable `[Dxxx]` ID and relative path in
+the prompt. PDF pages use compact `[Pxx]` markers.
 
 **No corpus is committed.** `knowledge/` holds the locally dropped PDFs and notes, so every
 contributor answers from their own material; the generated trees are ignored too. A fresh clone
@@ -200,6 +201,8 @@ HTTP call so no GPU or running server is required.
   `pdf-archive/`; `cag-api` then runs `merge-knowledge.py` into the writable `knowledge-all`
   volume, and the merge keeps only `.md`/`.txt`. The `pdf-prep` mount of `knowledge/` is
   writeable because it moves files out of it; the gateway's own mount (`/knowledge-src`) is `:ro`.
+  `convert_pdf.py` splits `pdftotext`'s form-feed page boundaries and writes `[Pxx]` markers;
+  the API builds the document/page source index from those markers.
 - `cag-api` starts only after `pdf-prep` exits 0 (`service_completed_successfully`). If every PDF
   fails to convert, `convert.sh` exits 1, so the gateway cannot start on empty knowledge. Scanned
   or image PDFs are not extractable by `pdftotext` and need OCR, not this pipeline.
@@ -207,10 +210,12 @@ HTTP call so no GPU or running server is required.
   disk twice and the source tree keeps only what still needs conversion. The move happens only
   after a successful conversion: a failing PDF stays in `knowledge/` so it can be retried.
 - `pdf-prep` scans **both** trees, so a lost `.txt` is rebuilt from the archive. The checkpoint is
-  `mtime(.txt) >= mtime(archive PDF)`: `mv` preserves the source mtime, so the archive can never
-  look newer than what it was converted from. Do not "improve" this to a `cp -u`/`cmp` content
-  test — that was the previous design, and because `cp` stamps the copy with the *current* time,
-  an "archive is older" comparison never fires and every PDF reconverts on every start.
+  `mtime(.txt) >= mtime(archive PDF)` plus the presence of a `[Pxx]` marker. `mv` preserves the
+  source mtime, so the archive can never look newer than what it was converted from; the marker
+  check regenerates old, unmarked output after the format change. Do not "improve" this to a
+  `cp -u`/`cmp` content test — that was the previous design, and because `cp` stamps the copy with
+  the *current* time, an "archive is older" comparison never fires and every PDF reconverts on
+  every start.
 - Filenames may contain spaces, so both scans use NUL-delimited `find -print0`; line-based
   iteration splits such names into several bogus entries. Touch an archive PDF (or delete its
   `.txt`) to force reconversion.
@@ -220,8 +225,9 @@ HTTP call so no GPU or running server is required.
 - The corpus is read once at import into `SYSTEM`, so corpus changes need a restart.
 - `/ask/stream` filters the upstream SSE: it drops `: keep-alive` comment lines,
   forwards `delta.reasoning` or `delta.reasoning_content` as `thinking` NDJSON events,
-  and forwards only `delta.content` as `token` NDJSON events. The UI is NDJSON, not
-  `EventSource`, because `EventSource` cannot POST.
+  and forwards only `delta.content` as `token` NDJSON events. The final `done` event includes
+  validated `sources`; the UI renders them as a list. The UI is NDJSON, not `EventSource`,
+  because `EventSource` cannot POST.
 - Streaming hides prompt processing, not its cost. Measured through the gateway: 2.6 s to the
   first token on a fresh question (prefix cache hits on the shared prompt), but a cold cache
   scales with corpus size (39k tokens ~20 s). The "waiting" line in the UI is there for that case.

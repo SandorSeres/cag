@@ -58,7 +58,8 @@ Dobj fájlokat a `knowledge/` mappába, majd futtasd újra a `./start.sh`-t:
 
 - `.md` / `.txt` — közvetlenül a tudásanyag részévé válnak.
 - `.pdf` — a `pdf-prep` kontener `pdftotext -layout`-tel szöveggé alakítja, az eredetit pedig
-  átteszi a `pdf-archive/`-ba, így nem marad kétszer a lemezen.
+  átteszi a `pdf-archive/`-ba, így nem marad kétszer a lemezen. Az oldalakat rövid `[Pxx]`
+  jelölésekkel látja el.
 
 A `knowledge-txt/` (konvertált szöveg), `pdf-archive/` (archivált PDF-ek) és a belső
 `knowledge-all/` mind generált, egyik sincs a gitben — csak a `knowledge/` a te helyi anyagod.
@@ -69,9 +70,18 @@ Friss clone ezért üres tudásanyaggal indul.
 | Végpont | Mit ad |
 | --- | --- |
 | `GET /` | chat UI (helyi közvetlen elérés; publikusan a Secure Login gatewayen keresztül) |
-| `POST /ask` | `answer`, `finish_reason`, `usage`, `knowledge` |
-| `POST /ask/stream` | NDJSON: soronként egy JSON (`token`, `usage`, `done`) |
+| `POST /ask` | `answer`, `sources`, `finish_reason`, `usage`, `knowledge` |
+| `POST /ask/stream` | NDJSON: soronként egy JSON (`token`, `usage`, `done`, `sources`) |
 | `GET /knowledge` | corpus mérete a korláthoz képest (`too_large`, `overflow_tokens`) |
+
+## Forrásmegjelölés
+
+A gateway minden dokumentumhoz stabil `[Dxxx]` azonosítót rendel. A PDF-oldalakhoz
+`[Dxxx/Pxx]` hivatkozás tartozik; a Markdown és TXT fájloknál csak dokumentumszintű
+`[Dxxx]` hivatkozás érhető el. A modell a hivatkozásokat a válaszában használja, a
+gateway pedig ellenőrzi és kigyűjti őket. A `/ask` válasz `Források:` listát és
+`sources` mezőt ad, a stream `done` eseménye szintén `sources` mezőt tartalmaz; a UI
+listában jeleníti meg őket.
 
 A `/ask/stream` nem SSE: a szerver a `data:` sorok közé `: keep-alive` kommenteket szúr,
 amiket a gateway szűr ki, mielőtt továbbadná.

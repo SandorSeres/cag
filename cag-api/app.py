@@ -1,6 +1,7 @@
 import asyncio
 import json as _json
 import os, glob, httpx
+import re
 import subprocess
 import sys
 
@@ -37,12 +38,64 @@ if MERGE_SOURCES and os.path.exists(MERGE):
 elif MERGE_SOURCES:
     print(f"FIGYELEM: merge szkript nem talalhato: {MERGE}", file=sys.stderr)
 
-def load_knowledge():
+PAGE_MARKER = re.compile(r"\[P(\d+)\]")
+CITATION = re.compile(r"\[(D\d+)(?:/P(\d+))?\]")
+
+
+def load_knowledge(with_sources=False):
     parts = []
-    for p in sorted(glob.glob(f"{KDIR}/**/*.md", recursive=True) +
-                    glob.glob(f"{KDIR}/**/*.txt", recursive=True)):
-        parts.append(f"### {os.path.relpath(p, KDIR)}\n{open(p, encoding='utf-8').read()}")
-    return "\n\n".join(parts)
+    sources = {}
+    paths = sorted(glob.glob(f"{KDIR}/**/*.md", recursive=True) +
+                   glob.glob(f"{KDIR}/**/*.txt", recursive=True),
+                   key=lambda p: os.path.relpath(p, KDIR))
+    for number, p in enumerate(paths, start=1):
+        doc_id = f"D{number:03d}"
+        relative_path = os.path.relpath(p, KDIR)
+        with open(p, encoding="utf-8") as source_file:
+            text = source_file.read()
+        sources[doc_id] = {"id": doc_id, "document": relative_path, "page": None}
+        for line in text.splitlines():
+            match = PAGE_MARKER.fullmatch(line.strip())
+            if not match:
+                continue
+            page_number = int(match.group(1))
+            source_id = f"{doc_id}/P{page_number:02d}"
+            sources[source_id] = {
+                "id": source_id,
+                "document": relative_path,
+                "page": page_number,
+            }
+        parts.append(f"[{doc_id}] {relative_path}\n{text}")
+    prompt = "\n\n".join(parts)
+    return (prompt, sources) if with_sources else prompt
+
+
+def extract_sources(answer):
+    sources = []
+    seen = set()
+    for match in CITATION.finditer(answer):
+        doc_id, page = match.groups()
+        source_id = doc_id if page is None else f"{doc_id}/P{int(page):02d}"
+        source = SOURCE_INDEX.get(source_id)
+        if source is None or source_id in seen:
+            continue
+        seen.add(source_id)
+        sources.append(source)
+    return sources
+
+
+def answer_with_sources(answer):
+    sources = extract_sources(answer)
+    if not sources:
+        return answer, sources
+    lines = []
+    for source in sources:
+        label = source["document"]
+        if source["page"] is not None:
+            label += f" — {source['page']}. oldal"
+        lines.append(f"- [{source['id']}] {label}")
+    return answer.rstrip() + "\n\nForrások:\n" + "\n".join(lines), sources
+
 
 def est_tokens(text):
     """Valodi tokenmeres a shared-local tokenizerenek megfelelo kodollessel.
@@ -54,8 +107,10 @@ def est_tokens(text):
     return len(_ENC.encode(text, disallowed_special=()))
 
 # A prefix mindig bájra azonos legyen, különben nincs cache találat
-SYSTEM = ("Csak az alábbi tudásanyag alapján válaszolj.\n\n"
-          "=== TUDÁSANYAG ===\n" + load_knowledge())
+knowledge_prompt, SOURCE_INDEX = load_knowledge(with_sources=True)
+SYSTEM = ("Csak az alábbi tudásanyag alapján válaszolj. Minden állításhoz írd a forrás "
+          "azonosítóját: [Dxxx] vagy [Dxxx/Pxx]. Ne találj ki forrást; a forráslistát "
+          "a gateway készíti el.\n\n=== TUDÁSANYAG ===\n" + knowledge_prompt)
 
 # A wrapper: minden uzenet im_start/im_end keretben jon (merve: ~5 token/uizenet),
 # ez a szoveg kodolesen kivul esik, mert a tiktoken a special tokeneket nem ismeri fol.
@@ -206,6 +261,7 @@ async def ask_stream(q: Q):
     A reasoning/reasoning_content kulon thinking, a content pedig token NDJSON esemenykent megy at.
     """
     async def events():
+        answer_parts = []
         if LLM_SEMAPHORE.locked():
             yield _json.dumps({"queued": True}) + "\n"
         async with LLM_SEMAPHORE, client.stream("POST", f"{LLM}/chat/completions",
@@ -234,12 +290,15 @@ async def ask_stream(q: Q):
                 if reasoning:
                     yield _json.dumps({"thinking": reasoning}) + "\n"
                 if delta.get("content"):
+                    answer_parts.append(delta["content"])
                     yield _json.dumps({"token": delta["content"]}) + "\n"
                 finish = choice.get("finish_reason") or finish
                 usage = chunk.get("usage") or choice.get("usage")
                 if usage:
                     yield _json.dumps({"usage": usage}) + "\n"
+            sources = extract_sources("".join(answer_parts))
             yield _json.dumps({"done": True, "finish_reason": finish,
+                               "sources": sources,
                                "knowledge": knowledge_payload()}) + "\n"
 
     return StreamingResponse(events(), media_type="application/x-ndjson")
@@ -255,9 +314,11 @@ async def index():
 async def ask_endpoint(q: Q):
     d = await ask(q.question)
     choice = d["choices"][0]
+    answer, sources = answer_with_sources(choice["message"]["content"])
     # A length jelzi, hogy a valasz felmarodott: enelkul a felhasznalat csonka szoveget
     # kap, ami ep valasznek tunik.
-    return {"answer": choice["message"]["content"],
+    return {"answer": answer,
+            "sources": sources,
             "finish_reason": choice.get("finish_reason"),
             "usage": d["usage"],
             # A korlatok minden valaszban jelen vannak, ne csak a GET-en.

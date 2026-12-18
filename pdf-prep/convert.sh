@@ -44,7 +44,8 @@ for pdf in "${PDFS[@]}"; do
     # Az archivumban levo, de a konvertaltfa el veszett PDF-et is elofazuk: az
     # archivum a forras, igy nem kell hozzanyulni a knowledge/-hoz.
     if [ -f "$archived" ]; then
-        if [ -f "$dst" ] && [ "$(stat -c %Y "$dst")" -ge "$(stat -c %Y "$archived")" ]; then
+        if [ -f "$dst" ] && [ "$(stat -c %Y "$dst")" -ge "$(stat -c %Y "$archived")" ] \
+                && grep -q '^\[P[0-9]' "$dst"; then
             skipped=$((skipped + 1))
             echo "KIHAGY $rel (mar konvertalva: $dst)"
             continue
@@ -58,7 +59,7 @@ for pdf in "${PDFS[@]}"; do
     fi
     # -layout: az oszlop- es tabelazatelrendezest megtartja. A hibat ne nyeljuk el:
     # a 2>/dev/null a jogosadatlan irast "szkennelt kep"-kent kozolte volna.
-    if pdftotext -layout "$pdf" "$dst"; then
+    if python3 /usr/local/bin/convert_pdf.py "$pdf" "$dst" "$rel"; then
         if [ -s "$dst" ]; then
             count=$((count + 1))
             # Az archívumba áttesszük (mv, nem cp), hogy a PDF ne maradjon
