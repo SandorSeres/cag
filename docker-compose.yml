@@ -26,6 +26,7 @@ services:
   # (basalt-qwen38-spark-basalt-1 -> host:8013). Ne adjunk vllm szolgáltatást.
   cag-api:
     build: ./cag-api
+    restart: unless-stopped
     <<: *runas
     depends_on:
       pdf-prep:
