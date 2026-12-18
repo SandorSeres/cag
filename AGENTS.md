@@ -9,10 +9,15 @@ container that exits before the gateway starts.
 
 - `docker-compose.yml` — defines `pdf-prep` and `cag-api`. Do not add a `vllm` service here;
   the model server is owned by another stack (`basalt-qwen38-spark-basalt-1`, host port 8013).
-- `cag-api/app.py` — the whole API: knowledge loader, prompt, `/ask` endpoint.
+- `cag-api/app.py` — the whole API: knowledge loader, prompt, `/ask`, `/ask/stream`, and the
+  chat UI at `/`.
+- `cag-api/static/index.html` — the chat UI. Plain HTML/JS, no build step; served by
+  `FileResponse`, not a `StaticFiles` mount, so it needs no extra path config.
 - `cag-api/Dockerfile` — gateway image (Python 3.12 slim, FastAPI/uvicorn/httpx).
 - `pdf-prep/convert.sh` — one-shot `pdftotext -layout` pass over `knowledge/`.
-- `merge-knowledge.py` — merges the read-only source trees into one gateway-visible tree.
+- `merge-knowledge.py` — merges the read-only source trees into one gateway-visible tree. It is
+  **not** in the gateway image (`COPY app.py .` only); Compose mounts the repo root to `/merge`,
+  and `MERGE` in `app.py` is only the path to it.
 - `knowledge/` — **input**: hand-written `.md`/`.txt` plus any `.pdf`. Local-only, see below.
 - `knowledge-txt/`, `pdf-archive/` — **generated**: converted text and archived originals.
   Keep both out of version control.
@@ -40,14 +45,22 @@ therefore starts with an empty corpus and `/ask` answers from nothing until some
 - `docker compose logs -f pdf-prep` — which PDFs converted, which were skipped.
 - `docker compose up -d` — re-run PDF conversion after editing `knowledge/`, no rebuild needed.
 - Iterate without rebuilding:
+  `pip install fastapi uvicorn httpx tiktoken`, then
   `LLM_URL=http://localhost:8013/v1 KNOWLEDGE_DIR=./knowledge MERGE_SOURCES= \`
-  `uvicorn app:app --reload --port 8091`
+  `uvicorn app:app --reload --port 8091` (from `cag-api/`). Needs the same deps as the image,
+  `tiktoken` included: `app.py` imports it at module level, so a host without it fails at import.
 
 ## Configuration
 
-- `KNOWLEDGE_MAX_TOKENS` — corpus ceiling, default `100000` tokens (`tiktoken o200k_base`).
-  Exceeding it logs a startup warning naming how much to cut, and reports it on `/knowledge` and
-  in every `/ask` response (`knowledge.too_large`).
+- `KNOWLEDGE_MAX_TOKENS` — optional configured soft corpus ceiling (`tiktoken o200k_base`).
+  If unset or empty, the effective soft limit is `0.75 * context_limit`; if set, it is the
+  upper cap in `min(KNOWLEDGE_MAX_TOKENS, 0.75 * context_limit)`. At 85% of the soft limit the gateway
+  reports `knowledge.warning`; above the soft limit `too_large` is also true. This is a
+  **tuning knob for latency and quality, not the hard limit**.
+- The hard context limit is read from the model server (`/health` `max_context`, falling back to
+  `/v1/models` `max_model_len`) and is `model_context - CAG_MAX_TOKENS`. At 90% of this hard
+  limit the gateway exits at startup with a request to reduce the knowledge base. The
+  thresholds and sizes are reported by `/knowledge` and included in `/ask` responses.
 - `LLM_URL` — base URL of the OpenAI-compatible server, no trailing slash, `/chat/completions` is
   appended. In Compose this is `http://host.docker.internal:8013/v1`, resolved by the
   `host-gateway` entry in `extra_hosts`. Outside Docker use `http://localhost:8013/v1`.
@@ -57,9 +70,19 @@ therefore starts with an empty corpus and `/ask` answers from nothing until some
 - `CAG_MAX_TOKENS` — the completion budget, default `4096`. The server pays thinking *and*
   answer out of this one budget (`thinking budget ... (answer-room auto)`), so a small value
   silently truncates answers.
-- `CAG_REASONING_EFFORT` — default `none`. Valid values are `none|low|medium|high|max`; an invalid
-  value is accepted and treated as `none`, so a typo will not fail loudly. Measured with a long
-  question at cap 4096:
+  It also sets the corpus ceiling: the server rejects any request where prompt plus
+  `max_tokens` exceeds the window, so raising this lowers `context_limit` one-for-one.
+- `CAG_CONCURRENCY` — maximum concurrent LLM requests made by this gateway. Direct runs default
+  to `1`; Compose defaults to `2`. The model server must independently allow at least the same
+  number of sequences (`MAX_SEQS` in `nemo-spark/compose.yaml`). Raising either setting requires
+  enough GPU/KV-cache memory and a load/OOM test; do not raise it blindly on the shared server.
+- `LLM_CONTEXT_TOKENS` — overrides the model window. Leave it unset: the gateway first reads
+  `/health` `max_context`, then falls back to `/v1/models` `max_model_len` for servers whose
+  health response is empty.
+- `CAG_REASONING_EFFORT` — optional, with no Compose default. The value is passed through to the
+  server/model unchanged (empty or `none` omits the field), because accepted values differ between
+  servers/models, for example `xHigh`. The following is a historical measurement from an earlier
+  server; current models may accept different values and have different defaults:
 
   | effort | thinking | answer | finish |
   | --- | --- | --- | --- |
@@ -68,10 +91,9 @@ therefore starts with an empty corpus and `/ask` answers from nothing until some
   | unset | 259 | 3837 | `length` |
   | `low` | 344 | 3752 | `length` |
 
-  Every setting except `none` ran out of budget, so `none` is the default: the whole cap goes to
-  the answer and the answer completes. Thinking is also the noisy part of the budget — it does
-  not track question difficulty, and `low` measured *higher* than unset here. If you want
-  reasoning anyway, raise `CAG_MAX_TOKENS` as well or you will trade truncation for thinking.
+  These measurements do not define a gateway default. Reasoning and answer share
+  `CAG_MAX_TOKENS`, so long reasoning can still end with `finish_reason: length`; choose a value
+  supported by the current model or raise the completion budget.
 - `CAG_UID` / `CAG_GID` — uid:gid both containers run as, default `1004:1004`, shared via the
   `x-runas` anchor. Set it to your own `id -u`/`id -g` if that is not you, or the containers
   write files you cannot delete.
@@ -82,10 +104,12 @@ Both containers run as `CAG_UID:CAG_GID`, so `knowledge-txt/`, `pdf-archive/` an
 `knowledge-all` volume stay owned by the human, not root. Two Docker behaviours make this
 non-obvious, and both already bit this repo:
 
-- A **named volume** root starts as `0755 root` and Docker cannot fix it afterwards. The fix is
-  in `cag-api/Dockerfile`: the image creates `/knowledge-all` with the right owner, because the
-  daemon copies an existing image directory into a volume when it first creates it. Run
-  `docker compose down -v` after changing that ownership — copy-on-create happens only once.
+- A **named volume** root inherits its owner from the image directory of the same path, and
+  Docker will not fix it afterwards. That is why `cag-api/Dockerfile` creates `/knowledge-all`
+  with `chown 1004:1004`: without it the volume root is `0755 root` and `merge-knowledge.py` dies
+  with `PermissionError` at gateway startup. Verified after `docker compose down -v`: a fresh
+  volume root is `1004:1004`. Re-create the volume after changing that ownership — the copy
+  happens only on first creation, so an existing volume keeps the old owner forever.
 - A **host bind** whose source does not exist is created by the daemon as root, so a bind mount
   cannot bootstrap `knowledge-all`: it reproduces the same root-ownership loop. Keep that path a
   named volume.
@@ -108,9 +132,23 @@ the slot is the binding limit because prompt processing is serial:
 | 93k tokens | ~47 s |
 | 157k tokens | ~80 s |
 
-`KNOWLEDGE_MAX_TOKENS` (default `100000`) therefore budgets response time, not the window:
-~50 s per question, leaving ~28k tokens of the 262144 for the answer. Raise it only if you accept
-the linear wait; the server is shared, so every request blocks other stacks for that time too.
+Re-measured with high-entropy filler (cold prefix, 1 slot) the curve is linear at roughly
+1800 tok/s: 30k ~15 s, 60k ~33 s, 109k ~60 s, 139k ~72 s.
+
+`KNOWLEDGE_MAX_TOKENS` therefore budgets response time, not the window. By default the effective
+soft ceiling is 75% of the hard context limit; an explicitly configured value is an optional
+upper cap. 85% of that soft ceiling produces a warning. Raise it only if you accept the linear wait;
+the server is shared, so every request blocks other stacks for that time too.
+
+The window is a **hard wall**, and it moves with the answer budget. The server rejects a request
+when prompt plus `max_tokens` exceeds it, and never truncates: `prompt (109241 tokens) + max
+tokens (153000) exceeds the context (262144)`. The usable corpus is therefore
+`model_context - CAG_MAX_TOKENS`, which `/knowledge` reports as `context_limit` with
+`context_overflow` when the corpus passes it. At 90% of `context_limit` startup is refused;
+growing the corpus to the wall buys nothing: at
+~1800 tok/s the prompt alone is a ~145 s wait, and the thinking budget scales with the same
+`max_tokens`, so a big corpus only fits at a small answer budget. Keep `KNOWLEDGE_MAX_TOKENS` far
+below `context_limit` and treat 100k as a ceiling, not a target.
 
 Size is measured with `tiktoken` `o200k_base`. That is a **measured match, not a general truth**:
 over the current corpus the server reported 36987 tokens against tiktoken's 36824, and per-text
@@ -124,7 +162,8 @@ commented as "the qwen35 split, tiktoken-encoded". So `o200k_base` is right **fo
 this host** — re-measure after any model or engine change:
 
 ```
-curl -s localhost:8013/tokenize -d '{"model":"x","content":"<szöveg>"}' | wc -w   # szerver
+curl -s localhost:8013/tokenize -d '{"model":"x","content":"<szöveg>"}' \
+  | python3 -c 'import sys,json;print(len(json.load(sys.stdin)["tokens"]))'
 ```
 
 (`POST /tokenize` with a `content` string is the server's own endpoint, not the OpenAI
@@ -134,6 +173,7 @@ percent **low** — that is the one direction a budget must not err in. Keep it 
 
 The chatml wrapper is added separately: tiktoken does not fold `im_start`/`im_end` into plain
 text, so `CHATML_OVERHEAD_TOKENS` covers it. A token count alone is not comparable across these.
+
 ## Coding Style & Naming Conventions
 
 - Python 3.12, 4-space indentation, PEP 8. No linter/formatter is configured; keep imports at
@@ -156,45 +196,63 @@ HTTP call so no GPU or running server is required.
 
 ## Architecture Notes
 
-- PDF handling, in order: `pdf-prep` writes text to `knowledge-txt/` and copies originals to
+- PDF handling, in order: `pdf-prep` writes text to `knowledge-txt/` and moves the original into
   `pdf-archive/`; `cag-api` then runs `merge-knowledge.py` into the writable `knowledge-all`
-  volume. `pdf-prep` **cannot** write into `knowledge/` — that mount is `:ro`, and a bind mount
-  cannot be both source and destination of one conversion.
+  volume, and the merge keeps only `.md`/`.txt`. The `pdf-prep` mount of `knowledge/` is
+  writeable because it moves files out of it; the gateway's own mount (`/knowledge-src`) is `:ro`.
 - `cag-api` starts only after `pdf-prep` exits 0 (`service_completed_successfully`). If every PDF
   fails to convert, `convert.sh` exits 1, so the gateway cannot start on empty knowledge. Scanned
   or image PDFs are not extractable by `pdftotext` and need OCR, not this pipeline.
 - A converted PDF is **moved** (`mv`) out of `knowledge/` into `pdf-archive/`, so no PDF is on
   disk twice and the source tree keeps only what still needs conversion. The move happens only
-  after a successful conversion: a PDF that fails stays in `knowledge/` so it can be retried.
-  `pdf-prep` scans both trees, and the checkpoint is the archive mtime vs the text mtime (`mv`
-  preserves the source mtime, so the archive can never look newer — the earlier `cp -u` version
-  got this backwards and reconverted forever). Filenames may contain spaces, so the scan uses
-  NUL-delimited `find -print0`; line-based iteration splits such names. `merge-knowledge.py` drops
-  them, so a PDF is never double-counted in the corpus. Conversion is incremental: a PDF is
-  skipped when `pdf-archive/` matches it byte for byte (`cmp`) and the converted text is not
-  older than the PDF. Compare **content**, never the archive's mtime — `cp -u` makes the archive
-  copy *newer* than the source, so an "archive is older" test never fires and reconverts forever.
-  Touch a PDF to force reconversion, or delete its archive copy.
-- `merge-knowledge.py` filters to `.md`/`.txt`. Keep that filter: the gateway reads every file it
-  globs as text, so a stray binary would be pasted into the prompt verbatim.
+  after a successful conversion: a failing PDF stays in `knowledge/` so it can be retried.
+- `pdf-prep` scans **both** trees, so a lost `.txt` is rebuilt from the archive. The checkpoint is
+  `mtime(.txt) >= mtime(archive PDF)`: `mv` preserves the source mtime, so the archive can never
+  look newer than what it was converted from. Do not "improve" this to a `cp -u`/`cmp` content
+  test — that was the previous design, and because `cp` stamps the copy with the *current* time,
+  an "archive is older" comparison never fires and every PDF reconverts on every start.
+- Filenames may contain spaces, so both scans use NUL-delimited `find -print0`; line-based
+  iteration splits such names into several bogus entries. Touch an archive PDF (or delete its
+  `.txt`) to force reconversion.
+- `merge-knowledge.py` filters to `.md`/`.txt`, so a PDF left in either tree is never counted
+  twice in the corpus. Keep that filter: the gateway reads every file it globs as text, so a stray
+  binary would be pasted into the prompt verbatim.
 - The corpus is read once at import into `SYSTEM`, so corpus changes need a restart.
+- `/ask/stream` filters the upstream SSE: it drops `: keep-alive` comment lines,
+  forwards `delta.reasoning` or `delta.reasoning_content` as `thinking` NDJSON events,
+  and forwards only `delta.content` as `token` NDJSON events. The UI is NDJSON, not
+  `EventSource`, because `EventSource` cannot POST.
+- Streaming hides prompt processing, not its cost. Measured through the gateway: 2.6 s to the
+  first token on a fresh question (prefix cache hits on the shared prompt), but a cold cache
+  scales with corpus size (39k tokens ~20 s). The "waiting" line in the UI is there for that case.
 - Prefix caching is the main performance lever: `SYSTEM` must stay byte-identical across
   requests, and the server reports hits as `usage.prompt_tokens_details.cached_tokens`. Never
   interpolate timestamps or request data into `SYSTEM`, and keep the `sorted()` in
   `load_knowledge` — unstable ordering defeats the cache. `ask("Szia", max_tokens=1)` on startup
   warms it deliberately.
-- The `shared-local` server emits chain-of-thought in a separate `reasoning_content` field, not in
-  `message.content`. `ask_endpoint` reads `content` only, so reasoning stays hidden; do not
-  switch to a raw-text completion endpoint without deciding how to strip it.
-- Thinking is billed from the same `max_tokens` as the answer, and its budget scales **with the
-  cap**: 512 gave ~250 thinking tokens, 4096 gave 3071. A long answer therefore needs a large
-  cap, and `/ask` returns `finish_reason` so truncation (`length`) is visible instead of looking
-  like a complete answer. Measured at cap 4096: reasoning 3071 + answer, `finish_reason: length`.
+- Only **one** prompt is ever cached at a time. Measured on `shared-local` (1 slot): the engine
+  parks a single conversation (`/metrics` -> `conversation.parked == 1`), so a second corpus
+  evicts the first and switching back re-prefills it. Splitting the corpus into 2-4 system
+  prompts and walking the list therefore costs a full cold prefill *per segment*, which is worse
+  than one large prompt. A byte-identical shared head is not reused either: a warm 30k prefix
+  reused by a 139k prompt reported `cached_tokens=0`. Do not reintroduce a multi-prompt design.
+- `x-session-id` does not change this, and neither does `--conversation-cache-mib`: with
+  `--max-running 1` there is one slot, and the cache holds one parked conversation regardless of
+  budget. Per-slot KV is ~13.8 KiB/token at `k8v4` (100k tokens ~1.3 GiB), so RAM is never what
+  blocks multiple prompts — the slot is.
+- The `shared-local` server emits chain-of-thought in separate `reasoning`/`reasoning_content`
+  fields, not in `message.content`. The non-streaming `ask_endpoint` reads `content` only;
+  `/ask/stream` forwards it as `thinking` for the collapsible UI. Do not switch to a raw-text
+  completion endpoint without deciding how to handle it.
+- Thinking is billed from the same `max_tokens` as the answer, so `/ask` returns `finish_reason`:
+  without it a truncated answer (`length`) looks complete. See the `CAG_REASONING_EFFORT` table in
+  Configuration for the measured split.
 - `LLM_URL` and `KNOWLEDGE_DIR` use `os.environ[...]` and fail fast when unset.
 
 ## Security & Configuration
 
-- `knowledge/` is mounted `:ro` — the gateway must never write there.
+- `knowledge/` is `:ro` for the gateway and writeable for `pdf-prep`, which only ever `mv`s a
+  converted PDF out of it. Neither may create files inside it.
 - `convert.sh` deliberately does not silence `pdftotext`: an `2>/dev/null` there reported a real
   permission failure as "scanned image", which sends you hunting for OCR instead of `chown`.
 - The gateway binds `0.0.0.0:8080` in-container and `/ask` is unauthenticated. It reaches a shared
@@ -204,7 +262,8 @@ HTTP call so no GPU or running server is required.
 
 ## Commit & Pull Request Guidelines
 
-No Git history exists yet to inherit conventions from. Use imperative, scoped subjects such as
-`api: raise default max_tokens` or `compose: retarget model server`. PRs should state what changed
+History holds a single `initial commit`, so there is no convention to inherit yet. Use imperative,
+scoped subjects such as `api: raise default max_tokens` or `compose: retarget model server`. PRs
+should state what changed
 and why, link issues, and include the exact `curl` invocation plus response for any change to
 `/ask` or the prompt.

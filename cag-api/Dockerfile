@@ -4,6 +4,7 @@ WORKDIR /app
 # fajlt a csomag tartalmazza, ezert network nelkul is mukodik indulaskor.
 RUN pip install --no-cache-dir fastapi uvicorn httpx tiktoken
 COPY app.py .
+COPY static/ ./static/
 # A merge a knowledge-all volume-ba ir, igy a folyamat ne root legyen. A futo
 # felhasznalo UID-jet a compose addigja (user:), az itt megadott 1004 csak fallback.
 RUN useradd --create-home --uid 1004 caguser

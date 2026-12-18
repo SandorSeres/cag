@@ -37,17 +37,15 @@ services:
       - KNOWLEDGE_DIR=/knowledge-all
       # a merge forrasai sorrendben: a kezelt szoveg elore, ra a konvertalt PDF
       - MERGE_SOURCES=/knowledge-src:/knowledge-txt
-      # A shared-local 262144 tokenes ablaga nem a szuk keresztmetszet: a szerver egy
-      # slotos, igy a korlat a keres valasz idejet fogja meg. Merve: 39k token ~20s,
-      # 78k ~38s, 157k ~80s. A 100k ezzel ~50s, es ~28k tokent hagy valaszra.
-      - KNOWLEDGE_MAX_TOKENS=${KNOWLEDGE_MAX_TOKENS:-100000}
-      # A valasz es a gondolatmenet ugyanabbol a keretbol fizet (lasd app.py), ezert
-      # kulon adagoljuk. A meresi alapjan a `none` a legjobb alapertelmezett: a teljes
-      # 4096 a valaszra marad, es a valasz befejezodik (finish: stop). A tobbi beallitas
-      # 213-344 gondolkodasi tokent eszik el, igy a valasz felmarodik (finish: length).
-      # Ervenyes ertek: none|low|medium|high|max (a szerver ezeket fogadja el).
+      # Alapbol a hard ablak 75%-a; erteket adva annak felsso hatarakent hasznaljuk.
+      # A hard ablak = modell kontextus - CAG_MAX_TOKENS.
+      - KNOWLEDGE_MAX_TOKENS=${KNOWLEDGE_MAX_TOKENS:-}
+      # A valasz es a gondolatmenet ugyanabbol a keretbol fizet (lasd app.py).
+      # A reasoning ertek opcionalis, szerver/model-specifikus; nincs compose-alapertelmezes.
       - CAG_MAX_TOKENS=${CAG_MAX_TOKENS:-4096}
-      - CAG_REASONING_EFFORT=${CAG_REASONING_EFFORT:-none}
+      - CAG_REASONING_EFFORT
+      # A modell szerver MAX_SEQS értékével együtt kell emelni; alapértelmezetten 2.
+      - CAG_CONCURRENCY=${CAG_CONCURRENCY:-2}
     volumes:
       - ./knowledge:/knowledge-src:ro
       - ./knowledge-txt:/knowledge-txt:ro

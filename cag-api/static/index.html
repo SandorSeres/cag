@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="hu">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CAG — kérdezz a tudásanyagból</title>
+<style>
+  :root { --bg:#111418; --fg:#e8eaed; --dim:#9aa0a6; --me:#2b3a55; --bot:#1b1f24; --line:#2c3138; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg);
+         font:16px/1.55 system-ui,-apple-system,Segoe UI,Roboto,sans-serif; }
+  #wrap { max-width:820px; margin:0 auto; padding:0 16px 120px; }
+  header { padding:20px 0 8px; border-bottom:1px solid var(--line); margin-bottom:16px; }
+  h1 { font-size:18px; margin:0 0 4px; }
+  #status { color:var(--dim); font-size:13px; }
+  #log { display:flex; flex-direction:column; gap:12px; }
+  .msg { padding:10px 14px; border-radius:10px; white-space:pre-wrap; overflow-wrap:anywhere; }
+  .me { background:var(--me); align-self:flex-end; max-width:80%; }
+  .bot { background:var(--bot); border:1px solid var(--line); align-self:flex-start; }
+  .meta { color:var(--dim); font-size:12px; margin-top:6px; }
+  .warn { color:#f0b429; }
+  .thinking { margin:0 0 8px; border:1px solid var(--line); border-radius:8px; }
+  .thinking summary { cursor:pointer; color:var(--dim); font-size:13px; padding:6px 8px; }
+  .thinking-text { padding:0 8px 8px; color:var(--dim); font-size:13px;
+                   white-space:pre-wrap; overflow-wrap:anywhere; }
+  form { position:fixed; bottom:0; left:0; right:0; background:var(--bg);
+         border-top:1px solid var(--line); padding:12px 16px; }
+  form .in { max-width:820px; margin:0 auto; display:flex; gap:10px; }
+  input { flex:1; background:var(--bot); color:var(--fg); border:1px solid var(--line);
+          border-radius:8px; padding:12px; font:inherit; }
+  button { background:#3b6ea5; color:#fff; border:0; border-radius:8px; padding:0 20px;
+           font:inherit; cursor:pointer; }
+  button:disabled { opacity:.5; cursor:default; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <header>
+    <h1>CAG</h1>
+    <div id="status">betöltés…</div>
+  </header>
+  <div id="log"></div>
+</div>
+<form id="f">
+  <div class="in">
+    <input id="q" autocomplete="off" placeholder="Kérdezz a tudásanyagból…" required>
+    <button id="send" type="submit">Küldés</button>
+  </div>
+</form>
+<script>
+const log = document.getElementById('log');
+const statusEl = document.getElementById('status');
+const input = document.getElementById('q');
+const send = document.getElementById('send');
+
+// A corpus merete minden keres elott kirajzolodik. Az elso valasz nem a merettel
+// aranyos: a prefix cache a mar latott promptot ujrahasznosítja, igy itt merve 2.6 s,
+// de elso, cache-t nem erinto keresnel a tokenek szamaval aranyosan no (39k ~20 s).
+async function refreshStatus() {
+  try {
+    const k = await (await fetch('/knowledge')).json();
+    const contextInfo = k.model_context && k.context_limit
+      ? ` · modell ablak: ${k.model_context} token · hard korlát: ${k.context_limit} token`
+      : '';
+    const warning = k.context_overflow
+      ? ' — a modell hard korlátja felett!'
+      : k.warning
+        ? ` — elérte a puha korlát 85%-os figyelmeztetési küszöbét (${k.warning_threshold} token)`
+        : k.too_large
+        ? ' — a puha korlát felett: csökkentsd a tudásbázist'
+        : '';
+    statusEl.textContent = `tudásanyag: ${k.estimated_tokens} token / ${k.max_tokens} puha korlát`
+      + contextInfo + warning;
+    statusEl.classList.toggle('warn', !!(k.warning || k.too_large || k.context_overflow));
+  } catch (e) {
+    statusEl.textContent = 'a gateway nem érhető el';
+    statusEl.classList.add('warn');
+  }
+}
+
+function bubble(cls, text) {
+  const d = document.createElement('div');
+  d.className = 'msg ' + cls;
+  d.textContent = text;
+  log.appendChild(d);
+  return d;
+}
+
+function note(el, text, warn) {
+  const m = document.createElement('div');
+  m.className = 'meta' + (warn ? ' warn' : '');
+  m.textContent = text;
+  el.appendChild(m);
+}
+
+function characterCount(text) {
+  return Array.from(text).length;
+}
+
+function answerBubble() {
+  const answer = bubble('bot', '');
+  const thinking = document.createElement('details');
+  thinking.className = 'thinking';
+  thinking.open = false;
+  const summary = document.createElement('summary');
+  summary.textContent = 'Gondolkodás…';
+  const thinkingText = document.createElement('div');
+  thinkingText.className = 'thinking-text';
+  thinking.append(summary, thinkingText);
+  const answerText = document.createElement('div');
+  answerText.className = 'answer-text';
+  answer.append(thinking, answerText);
+  return { answer, answerText, summary, thinkingText };
+}
+
+document.getElementById('f').addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  const question = input.value.trim();
+  if (!question) return;
+  input.value = '';
+  send.disabled = true;
+
+  bubble('me', question);
+  const { answer, answerText, summary, thinkingText } = answerBubble();
+  const t0 = performance.now();
+  let answerStarted = false, buffer = '', usage = null, thinkingChars = 0, answerChars = 0;
+  let queued = false;
+
+  const updateThinkingStatus = () => {
+    const seconds = Math.round((performance.now() - t0) / 1000);
+    const count = thinkingChars ? `, ${thinkingChars} karakter` : '';
+    summary.textContent = `Gondolkodás… (${seconds} mp${count})`;
+  };
+
+  const timer = setInterval(() => {
+    if (answerStarted) return;
+    if (queued) {
+      summary.textContent = 'Sorban áll a gateway…';
+      return;
+    }
+    updateThinkingStatus();
+  }, 1000);
+
+  try {
+    const res = await fetch('/ask/stream', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ question })
+    });
+    if (!res.ok || !res.body) throw new Error('HTTP ' + res.status);
+
+    const reader = res.body.getReader();
+    const dec = new TextDecoder();
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += dec.decode(value, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop();                      // a nem teljes sort megtartjuk
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        let ev2;
+        try { ev2 = JSON.parse(line); } catch (e) { continue; }
+        if (ev2.error) throw new Error(ev2.error);
+        if (ev2.queued) {
+          queued = true;
+          summary.textContent = 'Sorban áll a gateway…';
+        }
+        if (ev2.started) {
+          queued = false;
+          updateThinkingStatus();
+        }
+        if (ev2.thinking) {
+          queued = false;
+          thinkingText.textContent += ev2.thinking;
+          thinkingChars = characterCount(thinkingText.textContent);
+          if (!answerStarted) updateThinkingStatus();
+        }
+        if (ev2.token) {
+          if (!answerStarted) {
+            answerStarted = true;
+            clearInterval(timer);
+            summary.textContent = thinkingChars
+              ? `Gondolkodás (${thinkingChars} karakter)` : 'Gondolkodás';
+          }
+          answerText.textContent += ev2.token;
+          answerChars = characterCount(answerText.textContent);
+        }
+        if (ev2.usage) usage = ev2.usage;
+        if (ev2.done) {
+          clearInterval(timer);
+          summary.textContent = thinkingChars
+            ? `Gondolkodás (${thinkingChars} karakter)` : 'Gondolkodás';
+          const secs = ((performance.now() - t0) / 1000).toFixed(1);
+          if (ev2.finish_reason === 'length') {
+            const warning = answerStarted
+              ? '⚠ a szerver elérte a tokenkeretet; a válasz csonka (finish_reason: length) — emeld a CAG_MAX_TOKENS-t'
+              : '⚠ a szerver elérte a tokenkeretet; a válasz nem kezdődött el. '
+                + 'Emeld a CAG_MAX_TOKENS-t vagy csökkentsd a reasoning erősségét.';
+            note(answer, warning, true);
+          }
+          const reasoningTokens = usage?.completion_tokens_details?.reasoning_tokens;
+          const totalTokens = usage?.completion_tokens;
+          const hasTokenBreakdown = Number.isInteger(totalTokens) && Number.isInteger(reasoningTokens);
+          const tokenInfo = hasTokenBreakdown
+            ? `, ${totalTokens} generált token (${reasoningTokens} gondolkodás, `
+              + `${Math.max(0, totalTokens - reasoningTokens)} válasz)`
+            : Number.isInteger(totalTokens) ? `, ${totalTokens} generált token` : '';
+          const thinkingInfo = thinkingChars ? `, ${thinkingChars} gondolkodás karakter` : '';
+          note(answer, `${secs} mp, ${answerChars} válasz karakter${thinkingInfo}${tokenInfo}`);
+          if (ev2.knowledge && (ev2.knowledge.warning || ev2.knowledge.too_large)) {
+            note(answer, '⚠ a tudásanyag elérte a puha korlát figyelmeztetési küszöbét', true);
+          }
+        }
+      }
+      window.scrollTo(0, document.body.scrollHeight);
+    }
+  } catch (err) {
+    clearInterval(timer);
+    answerText.textContent = 'Hiba: ' + err.message;
+    note(answer, 'A gateway vagy a shared-local szerver nem válaszol. Nézz bele: ./logs.sh', true);
+  } finally {
+    send.disabled = false;
+    input.focus();
+    window.scrollTo(0, document.body.scrollHeight);
+  }
+});
+
+refreshStatus();
+input.focus();
+</script>
+</body>
+</html>
