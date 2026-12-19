@@ -1,11 +1,13 @@
 <!doctype html>
-<html lang="hu">
+<html lang="hu" data-theme="dark">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>CAG — kérdezz a tudásanyagból</title>
+<title data-i18n="chat.title">CAG — kérdezz a tudásanyagból</title>
+<script src="/ui.js"></script>
 <style>
-  :root { --bg:#111418; --fg:#e8eaed; --dim:#9aa0a6; --me:#2b3a55; --bot:#1b1f24; --line:#2c3138; }
+  :root { color-scheme:dark; --bg:#111418; --fg:#e8eaed; --dim:#9aa0a6; --me:#2b3a55; --bot:#1b1f24; --line:#2c3138; --button:#3b6ea5; --button-fg:#fff; --link:#9dcaff; --dialog-border:#536478; --warn:#f0b429; }
+  :root[data-theme="light"] { color-scheme:light; --bg:#f4f6fa; --fg:#1f2937; --dim:#5b6472; --me:#dbeafe; --bot:#fff; --line:#d4dce6; --button:#2f6690; --button-fg:#fff; --link:#1d4ed8; --dialog-border:#94a3b8; --warn:#a16207; }
   * { box-sizing:border-box; }
   body { margin:0; background:var(--bg); color:var(--fg);
          font:16px/1.55 system-ui,-apple-system,Segoe UI,Roboto,sans-serif; }
@@ -20,7 +22,7 @@
   .meta { color:var(--dim); font-size:12px; margin-top:6px; }
   .source-list { margin:4px 0 0; padding-left:20px; }
   .source-list li { margin:2px 0; }
-  .warn { color:#f0b429; }
+  .warn { color:var(--warn); }
   .thinking { margin:0 0 8px; border:1px solid var(--line); border-radius:8px; }
   .thinking summary { cursor:pointer; color:var(--dim); font-size:13px; padding:6px 8px; }
   .thinking-text { padding:0 8px 8px; color:var(--dim); font-size:13px;
@@ -30,116 +32,192 @@
   form .in { max-width:820px; margin:0 auto; display:flex; gap:10px; }
   input { flex:1; background:var(--bot); color:var(--fg); border:1px solid var(--line);
           border-radius:8px; padding:12px; font:inherit; }
-  button { background:#3b6ea5; color:#fff; border:0; border-radius:8px; padding:0 20px;
+  button { background:var(--button); color:var(--button-fg); border:0; border-radius:8px; padding:0 20px;
            font:inherit; cursor:pointer; }
   button:disabled { opacity:.5; cursor:default; }
-  a, .suggest { color:#9dcaff; }
+  a, .suggest { color:var(--link); }
   .suggest { background:none; padding:6px 0; font-size:14px; }
-  dialog { width:min(94vw,520px); background:var(--bot); color:inherit; border:1px solid #536478; border-radius:14px; }
+  dialog { width:min(94vw,520px); background:var(--bot); color:inherit; border:1px solid var(--dialog-border); border-radius:14px; }
   dialog::backdrop { background:#0009; }
-  dialog textarea, dialog input { width:100%; margin:6px 0 14px; color:inherit; background:var(--bg); font:inherit; padding:10px; border:1px solid #536478; border-radius:6px; }
+  dialog textarea, dialog input { width:100%; margin:6px 0 14px; color:inherit; background:var(--bg); font:inherit; padding:10px; border:1px solid var(--dialog-border); border-radius:6px; }
   dialog button { padding:9px 14px; }
   input { min-width:0; }
+  .header-controls { display:flex; align-items:center; justify-content:flex-end; gap:10px; flex-wrap:wrap; }
+  #admin { margin-right:auto; }
+  .language-switch { display:inline-flex; align-items:center; gap:6px; font-size:13px; color:var(--dim); }
+  .language-switch select { background:var(--bot); color:var(--fg); border:1px solid var(--line); border-radius:8px; padding:6px 8px; font:inherit; }
+  .theme-switch { display:inline-flex; gap:4px; }
+  .theme-choice { background:var(--bot); color:var(--fg); border:1px solid var(--line); padding:6px 9px; }
+  .theme-choice.active { background:var(--button); color:var(--button-fg); }
 </style>
 </head>
 <body>
 <div id="wrap">
   <header>
-    <a hidden style="float:right" id="admin" href="/admin/knowledge">Tudáskezelés</a>
+    <div class="header-controls">
+      <a hidden id="admin" href="/admin/knowledge" data-i18n="chat.admin">Tudáskezelés</a>
+      <label class="language-switch">
+        <span data-i18n="language.interface">Felület nyelve</span>
+        <select id="interface-language" data-i18n-aria-label="language.interface">
+          <option value="hu" data-i18n="language.hu">Magyar</option>
+          <option value="en" data-i18n="language.en">English</option>
+        </select>
+      </label>
+      <div class="theme-switch" role="group" data-i18n-aria-label="theme.group" aria-label="Megjelenés">
+        <button type="button" class="theme-choice" data-theme-choice="light" data-i18n-aria-label="theme.light" data-i18n-title="theme.light" aria-label="Világos téma" title="Világos téma" aria-pressed="false">☀</button>
+        <button type="button" class="theme-choice" data-theme-choice="dark" data-i18n-aria-label="theme.dark" data-i18n-title="theme.dark" aria-label="Sötét téma" title="Sötét téma" aria-pressed="true">☾</button>
+      </div>
+    </div>
     <h1>CAG</h1>
-    <div id="status">betöltés…</div>
+    <div id="status" data-i18n="chat.loading">betöltés…</div>
   </header>
   <div id="log"></div>
 </div>
 <form id="f">
   <div class="in">
-    <input id="q" autocomplete="off" placeholder="Kérdezz a tudásanyagból…" required>
-    <button id="send" type="submit">Küldés</button>
+    <input id="q" autocomplete="off" data-i18n-placeholder="chat.placeholder" placeholder="Kérdezz a tudásanyagból…" required>
+    <button id="send" type="submit" data-i18n="chat.send">Küldés</button>
   </div>
 </form>
 <dialog id="proposal">
-  <h1>Javítás vagy új ismeret</h1>
-  <p>A bíráló a kérdést és a választ is látja. Csak a jóváhagyott állítás kerül a közös tudásanyagba, a következő indításkor.</p>
-  <label>Önállóan érthető állítás<textarea id="fact" rows="4" maxlength="2000"></textarea></label>
-  <label>Forrás vagy indoklás (opcionális)<input id="evidence" maxlength="500"></label>
+  <h1 data-i18n="proposal.title">Javítás vagy új ismeret</h1>
+  <p data-i18n="proposal.description">A bíráló a kérdést és a választ is látja. Csak a jóváhagyott állítás kerül a közös tudásanyagba, a következő indításkor.</p>
+  <label><span data-i18n="proposal.statement">Önállóan érthető állítás</span><textarea id="fact" rows="4" maxlength="2000"></textarea></label>
+  <label><span data-i18n="proposal.evidence">Forrás vagy indoklás (opcionális)</span><input id="evidence" maxlength="500"></label>
   <p role="alert" id="problem"></p>
-  <button id="submitFact">Beküldés</button>
-  <button class="suggest" onclick="this.closest('dialog').close()">Mégse</button>
+  <button id="submitFact" data-i18n="proposal.submit">Beküldés</button>
+  <button class="suggest" data-i18n="proposal.cancel" onclick="this.closest('dialog').close()">Mégse</button>
 </dialog>
 <script>
+const { t, setTranslatedText } = CAGUI;
 const adminLink = document.querySelector('#admin');
-function suggest(answer, question, answerText) {
-  if (adminLink.hidden) return;
-  const btn = document.createElement('button');
-  btn.className = 'suggest';
-  btn.textContent = 'Javítás vagy új ismeret';
-  answer.append(btn);
-  btn.onclick = () => {
-    const dialog = document.querySelector('#proposal');
-    const fact = dialog.querySelector('#fact'), evidence = dialog.querySelector('#evidence');
-    const error = dialog.querySelector('#problem'), submit = dialog.querySelector('#submitFact');
-    fact.value = evidence.value = error.textContent = '';
-    dialog.showModal();
-    submit.onclick = async () => {
-      if (!fact.value.trim()) { error.textContent = 'Írd be az állítást.'; return; }
-      submit.disabled = true;
-      try {
-        const res = await fetch('/suggestions', {method:'POST', headers:{'Content-Type':'application/json'},
-          body:JSON.stringify({statement:fact.value, evidence:evidence.value, question, answer:answerText})});
-        if (!res.ok) throw Error('Sikertelen beküldés. Ellenőrizd a szövegek hosszát. HTTP ' + res.status);
-        const item = await res.json();
-        note(answer, item.id + ' · Bírálatra beküldve');
-        dialog.close();
-      } catch (e) { error.textContent = e.message; }
-      finally { submit.disabled = false; }
-    };
-  };
-}
-
 const log = document.getElementById('log');
 const statusEl = document.getElementById('status');
 const input = document.getElementById('q');
 const send = document.getElementById('send');
+const problem = document.getElementById('problem');
 
-// A corpus merete minden keres elott kirajzolodik. Az elso valasz nem a merettel
-// aranyos: a prefix cache a mar latott promptot ujrahasznosítja, igy itt merve 2.6 s,
-// de elso, cache-t nem erinto keresnel a tokenek szamaval aranyosan no (39k ~20 s).
+function translatedError(error, key, values = {}) {
+  error.i18nKey = key;
+  error.i18nValues = values;
+  return error;
+}
+
+function showProposalError(error) {
+  if (error.i18nKey) {
+    setTranslatedText(problem, error.i18nKey, error.i18nValues);
+  } else {
+    setTranslatedText(problem, 'error.failed', { message: error.message });
+  }
+}
+
+function suggest(answer, question, answerText) {
+  if (adminLink.hidden) return;
+  const btn = document.createElement('button');
+  btn.className = 'suggest';
+  setTranslatedText(btn, 'proposal.suggest');
+  answer.append(btn);
+  btn.onclick = () => {
+    const dialog = document.querySelector('#proposal');
+    const fact = dialog.querySelector('#fact');
+    const evidence = dialog.querySelector('#evidence');
+    const submit = dialog.querySelector('#submitFact');
+    fact.value = evidence.value = problem.textContent = '';
+    problem.removeAttribute('data-i18n');
+    problem.removeAttribute('data-i18n-values');
+    dialog.showModal();
+    submit.onclick = async () => {
+      if (!fact.value.trim()) {
+        showProposalError(translatedError(Error(), 'proposal.empty'));
+        return;
+      }
+      submit.disabled = true;
+      try {
+        const res = await fetch('/suggestions', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ statement: fact.value, evidence: evidence.value, question, answer: answerText })
+        });
+        if (!res.ok) {
+          throw translatedError(Error('HTTP ' + res.status), 'proposal.sendFailed', { status: res.status });
+        }
+        const item = await res.json();
+        note(answer, 'proposal.submitted', false, { id: item.id });
+        dialog.close();
+      } catch (error) {
+        showProposalError(error);
+      } finally {
+        submit.disabled = false;
+      }
+    };
+  };
+}
+
+function statusPart(key, values) {
+  const span = document.createElement('span');
+  setTranslatedText(span, key, values);
+  return span;
+}
+
+function renderStatus(k) {
+  statusEl.removeAttribute('data-i18n');
+  statusEl.removeAttribute('data-i18n-values');
+  statusEl.replaceChildren(statusPart('status.ready', {
+    estimated: k.estimated_tokens,
+    max: k.max_tokens
+  }));
+  if (k.model_context && k.context_limit) {
+    statusEl.append(statusPart('status.context', {
+      model: k.model_context,
+      limit: k.context_limit
+    }));
+  }
+  if (k.context_overflow) {
+    statusEl.append(statusPart('status.contextOverflow'));
+  } else if (k.warning) {
+    statusEl.append(statusPart('status.warning', { threshold: k.warning_threshold }));
+  } else if (k.too_large) {
+    statusEl.append(statusPart('status.tooLarge'));
+  }
+  statusEl.classList.toggle('warn', !!(k.warning || k.too_large || k.context_overflow));
+}
+
 async function refreshStatus() {
   try {
-    const k = await (await fetch('/knowledge')).json();
+    const res = await fetch('/knowledge');
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const k = await res.json();
     adminLink.hidden = !k.review_enabled;
-    const contextInfo = k.model_context && k.context_limit
-      ? ` · modell ablak: ${k.model_context} token · hard korlát: ${k.context_limit} token`
-      : '';
-    const warning = k.context_overflow
-      ? ' — a modell hard korlátja felett!'
-      : k.warning
-        ? ` — elérte a puha korlát 85%-os figyelmeztetési küszöbét (${k.warning_threshold} token)`
-        : k.too_large
-        ? ' — a puha korlát felett: csökkentsd a tudásbázist'
-        : '';
-    statusEl.textContent = `tudásanyag: ${k.estimated_tokens} token / ${k.max_tokens} puha korlát`
-      + contextInfo + warning;
-    statusEl.classList.toggle('warn', !!(k.warning || k.too_large || k.context_overflow));
-  } catch (e) {
-    statusEl.textContent = 'a gateway nem érhető el';
+    renderStatus(k);
+  } catch (_) {
+    statusEl.removeAttribute('data-i18n-values');
+    setTranslatedText(statusEl, 'status.unavailable');
     statusEl.classList.add('warn');
   }
 }
 
 function bubble(cls, text) {
-  const d = document.createElement('div');
-  d.className = 'msg ' + cls;
-  d.textContent = text;
-  log.appendChild(d);
-  return d;
+  const element = document.createElement('div');
+  element.className = 'msg ' + cls;
+  element.textContent = text;
+  log.appendChild(element);
+  return element;
 }
 
-function note(el, text, warn) {
-  const m = document.createElement('div');
-  m.className = 'meta' + (warn ? ' warn' : '');
-  m.textContent = text;
-  el.appendChild(m);
+function note(element, content, warn = false, values = {}) {
+  const meta = document.createElement('div');
+  meta.className = 'meta' + (warn ? ' warn' : '');
+  if (Array.isArray(content)) {
+    for (const part of content) {
+      const span = document.createElement('span');
+      setTranslatedText(span, part.key, part.values || {});
+      meta.append(span);
+    }
+  } else {
+    setTranslatedText(meta, content, values);
+  }
+  element.appendChild(meta);
+  return meta;
 }
 
 function showSources(answer, sources) {
@@ -147,14 +225,17 @@ function showSources(answer, sources) {
   const container = document.createElement('div');
   container.className = 'meta sources';
   const title = document.createElement('div');
-  title.textContent = 'Források:';
+  setTranslatedText(title, 'sources.title');
   const list = document.createElement('ul');
   list.className = 'source-list';
   for (const source of sources) {
     const item = document.createElement('li');
-    const page = source.page !== null && source.page !== undefined
-      ? ` — ${source.page}. oldal` : '';
-    item.textContent = `[${source.id}] ${source.document}${page}`;
+    item.append(document.createTextNode(`[${source.id}] ${source.document}`));
+    if (source.page !== null && source.page !== undefined) {
+      const page = document.createElement('span');
+      setTranslatedText(page, 'source.page', { page: source.page });
+      item.append(page);
+    }
     list.appendChild(item);
   }
   container.append(title, list);
@@ -171,7 +252,7 @@ function answerBubble() {
   thinking.className = 'thinking';
   thinking.open = false;
   const summary = document.createElement('summary');
-  summary.textContent = 'Gondolkodás…';
+  setTranslatedText(summary, 'thinking.initial');
   const thinkingText = document.createElement('div');
   thinkingText.className = 'thinking-text';
   thinking.append(summary, thinkingText);
@@ -181,8 +262,8 @@ function answerBubble() {
   return { answer, answerText, summary, thinkingText };
 }
 
-document.getElementById('f').addEventListener('submit', async (ev) => {
-  ev.preventDefault();
+document.getElementById('f').addEventListener('submit', async event => {
+  event.preventDefault();
   const question = input.value.trim();
   if (!question) return;
   input.value = '';
@@ -190,20 +271,31 @@ document.getElementById('f').addEventListener('submit', async (ev) => {
 
   bubble('me', question);
   const { answer, answerText, summary, thinkingText } = answerBubble();
-  const t0 = performance.now();
-  let answerStarted = false, buffer = '', usage = null, thinkingChars = 0, answerChars = 0;
+  const startedAt = performance.now();
+  let answerStarted = false;
+  let buffer = '';
+  let usage = null;
+  let thinkingChars = 0;
+  let answerChars = 0;
   let queued = false;
 
+  const setSummary = (key, values = {}) => setTranslatedText(summary, key, values);
   const updateThinkingStatus = () => {
-    const seconds = Math.round((performance.now() - t0) / 1000);
-    const count = thinkingChars ? `, ${thinkingChars} karakter` : '';
-    summary.textContent = `Gondolkodás… (${seconds} mp${count})`;
+    const seconds = Math.round((performance.now() - startedAt) / 1000);
+    setSummary(thinkingChars ? 'thinking.secondsCharacters' : 'thinking.seconds', {
+      seconds,
+      count: thinkingChars
+    });
   };
+  const showThinkingDone = () => setSummary(
+    thinkingChars ? 'thinking.done' : 'thinking.doneEmpty',
+    { count: thinkingChars }
+  );
 
   const timer = setInterval(() => {
     if (answerStarted) return;
     if (queued) {
-      summary.textContent = 'Sorban áll a gateway…';
+      setSummary('thinking.queued');
       return;
     }
     updateThinkingStatus();
@@ -218,77 +310,91 @@ document.getElementById('f').addEventListener('submit', async (ev) => {
     if (!res.ok || !res.body) throw new Error('HTTP ' + res.status);
 
     const reader = res.body.getReader();
-    const dec = new TextDecoder();
+    const decoder = new TextDecoder();
     while (true) {
       const { value, done } = await reader.read();
       if (done) break;
-      buffer += dec.decode(value, { stream: true });
+      buffer += decoder.decode(value, { stream: true });
       const lines = buffer.split('\n');
-      buffer = lines.pop();                      // a nem teljes sort megtartjuk
+      buffer = lines.pop();
       for (const line of lines) {
         if (!line.trim()) continue;
-        let ev2;
-        try { ev2 = JSON.parse(line); } catch (e) { continue; }
-        if (ev2.error) throw new Error(ev2.error);
-        if (ev2.queued) {
-          queued = true;
-          summary.textContent = 'Sorban áll a gateway…';
+        let eventData;
+        try {
+          eventData = JSON.parse(line);
+        } catch (_) {
+          continue;
         }
-        if (ev2.started) {
+        if (eventData.error) throw new Error(eventData.error);
+        if (eventData.queued) {
+          queued = true;
+          setSummary('thinking.queued');
+        }
+        if (eventData.started) {
           queued = false;
           updateThinkingStatus();
         }
-        if (ev2.thinking) {
+        if (eventData.thinking) {
           queued = false;
-          thinkingText.textContent += ev2.thinking;
+          thinkingText.textContent += eventData.thinking;
           thinkingChars = characterCount(thinkingText.textContent);
           if (!answerStarted) updateThinkingStatus();
         }
-        if (ev2.token) {
+        if (eventData.token) {
           if (!answerStarted) {
             answerStarted = true;
             clearInterval(timer);
-            summary.textContent = thinkingChars
-              ? `Gondolkodás (${thinkingChars} karakter)` : 'Gondolkodás';
+            showThinkingDone();
           }
-          answerText.textContent += ev2.token;
+          answerText.textContent += eventData.token;
           answerChars = characterCount(answerText.textContent);
         }
-        if (ev2.usage) usage = ev2.usage;
-        if (ev2.done) {
-          showSources(answer, ev2.sources);
+        if (eventData.usage) usage = eventData.usage;
+        if (eventData.done) {
+          showSources(answer, eventData.sources);
           suggest(answer, question, answerText.textContent);
           clearInterval(timer);
-          summary.textContent = thinkingChars
-            ? `Gondolkodás (${thinkingChars} karakter)` : 'Gondolkodás';
-          const secs = ((performance.now() - t0) / 1000).toFixed(1);
-          if (ev2.finish_reason === 'length') {
-            const warning = answerStarted
-              ? '⚠ a szerver elérte a tokenkeretet; a válasz csonka (finish_reason: length) — emeld a CAG_MAX_TOKENS-t'
-              : '⚠ a szerver elérte a tokenkeretet; a válasz nem kezdődött el. '
-                + 'Emeld a CAG_MAX_TOKENS-t vagy csökkentsd a reasoning erősségét.';
-            note(answer, warning, true);
+          showThinkingDone();
+          const seconds = ((performance.now() - startedAt) / 1000).toFixed(1);
+          if (eventData.finish_reason === 'length') {
+            note(answer, answerStarted ? 'warning.truncated' : 'warning.noAnswer', true);
           }
           const reasoningTokens = usage?.completion_tokens_details?.reasoning_tokens;
           const totalTokens = usage?.completion_tokens;
           const hasTokenBreakdown = Number.isInteger(totalTokens) && Number.isInteger(reasoningTokens);
-          const tokenInfo = hasTokenBreakdown
-            ? `, ${totalTokens} generált token (${reasoningTokens} gondolkodás, `
-              + `${Math.max(0, totalTokens - reasoningTokens)} válasz)`
-            : Number.isInteger(totalTokens) ? `, ${totalTokens} generált token` : '';
-          const thinkingInfo = thinkingChars ? `, ${thinkingChars} gondolkodás karakter` : '';
-          note(answer, `${secs} mp, ${answerChars} válasz karakter${thinkingInfo}${tokenInfo}`);
-          if (ev2.knowledge && (ev2.knowledge.warning || ev2.knowledge.too_large)) {
-            note(answer, '⚠ a tudásanyag elérte a puha korlát figyelmeztetési küszöbét', true);
+          const metrics = [
+            { key: 'metrics.seconds', values: { seconds } },
+            { key: 'metrics.answer', values: { count: answerChars } }
+          ];
+          if (thinkingChars) {
+            metrics.push({ key: 'metrics.thinking', values: { count: thinkingChars } });
+          }
+          if (hasTokenBreakdown) {
+            metrics.push({
+              key: 'metrics.tokens',
+              values: {
+                total: totalTokens,
+                reasoning: reasoningTokens,
+                answer: Math.max(0, totalTokens - reasoningTokens)
+              }
+            });
+          } else if (Number.isInteger(totalTokens)) {
+            metrics.push({ key: 'metrics.tokensTotal', values: { total: totalTokens } });
+          }
+          note(answer, metrics);
+          if (eventData.knowledge && (eventData.knowledge.warning || eventData.knowledge.too_large)) {
+            note(answer, 'warning.knowledge', true);
           }
         }
       }
       window.scrollTo(0, document.body.scrollHeight);
     }
-  } catch (err) {
+  } catch (error) {
     clearInterval(timer);
-    answerText.textContent = 'Hiba: ' + err.message;
-    note(answer, 'A gateway vagy a shared-local szerver nem válaszol. Nézz bele: ./logs.sh', true);
+    if (!answerStarted) {
+      setTranslatedText(answerText, 'error.failed', { message: error.message });
+    }
+    note(answer, 'error.gateway', true);
   } finally {
     send.disabled = false;
     input.focus();

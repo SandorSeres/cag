@@ -13,6 +13,8 @@ container that exits before the gateway starts.
   chat UI at `/`.
 - `cag-api/static/index.html` — the chat UI. Plain HTML/JS, no build step; served by
   `FileResponse`, not a `StaticFiles` mount, so it needs no extra path config.
+- `cag-api/static/ui.js` — shared plain-JS theme and Hungarian/English interface localization,
+  loaded by both HTML pages through `/ui.js`.
 - `cag-api/Dockerfile` — gateway image (Python 3.12 slim, FastAPI/uvicorn/httpx).
 - `pdf-prep/convert.sh` — one-shot `pdftotext -layout` pass over `knowledge/`.
 - `merge-knowledge.py` — merges the read-only source trees into one gateway-visible tree. It is

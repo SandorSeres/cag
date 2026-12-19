@@ -1,128 +1,243 @@
 <!doctype html>
-<html lang="hu">
+<html lang="hu" data-theme="dark">
+<head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Tudáskezelés · CAG</title>
+<title data-i18n="admin.title">Tudáskezelés · CAG</title>
+<script src="/ui.js"></script>
 <style>
+:root{color-scheme:dark;--bg:#111418;--fg:#e8eaed;--muted:#bcc6d4;--panel:#1b212a;--line:#344050;--input:#121820;--link:#9dcaff;--primary:#296449;--primary-border:#488f71;--danger:#ffb5a7;--strong:#9dd6f8}
+:root[data-theme="light"]{color-scheme:light;--bg:#f4f6fa;--fg:#1f2937;--muted:#526071;--panel:#fff;--line:#cbd5e1;--input:#fff;--link:#1d4ed8;--primary:#166534;--primary-border:#15803d;--danger:#b91c1c;--strong:#1d4ed8}
 *{box-sizing:border-box}
-body{background:#111418;color:#e8eaed;font:16px/1.5 system-ui;margin:0 auto;padding:24px 16px;max-width:860px}
-a,summary{color:#9dcaff}
+body{background:var(--bg);color:var(--fg);font:16px/1.5 system-ui;margin:0 auto;padding:24px 16px;max-width:860px}
+a,summary{color:var(--link)}
 h1{font-size:26px;margin:12px 0 0}
-p,small{color:#bcc6d4}
-article,form{background:#1b212a;border:1px solid #344050;border-radius:12px;padding:18px;margin:14px 0}
+p,small{color:var(--muted)}
+article,form{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:18px;margin:14px 0}
 form,nav{display:flex;flex-wrap:wrap;gap:12px;align-items:end}
 label{flex:1;min-width:170px}
-input,textarea,button,select{background:#121820;font:inherit;color:inherit;padding:9px 12px;border:1px solid #506079;border-radius:8px}
+input,textarea,button,select{background:var(--input);font:inherit;color:var(--fg);padding:9px 12px;border:1px solid var(--line);border-radius:8px}
 input,textarea{width:100%;display:block;margin:6px 0}
 button,summary,select{cursor:pointer}
 button{margin:6px 8px 6px 0}
-.primary{background:#296449;border-color:#488f71}
-.danger,#error{color:#ffb5a7}
-strong{color:#9dd6f8}
+.primary{background:var(--primary);border-color:var(--primary-border);color:#fff}
+.danger,#error{color:var(--danger)}
+strong{color:var(--strong)}
 section{white-space:pre-wrap;overflow-wrap:anywhere;margin:12px 0}
 details{margin:12px 0}
+.page-controls{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.page-actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+label.language-switch{display:inline-flex;align-items:center;gap:6px;flex:0 0 auto;min-width:0;font-size:13px;color:var(--muted)}
+.theme-switch{display:inline-flex;gap:4px}
+.theme-choice{margin:0;padding:6px 9px}
+.theme-choice.active{background:var(--primary);border-color:var(--primary-border);color:#fff}
 </style>
-<a href="/">← Vissza a kérdésekhez</a>
-<h1>Tudáskezelés</h1>
-<p>Az elfogadott állításokat a következő indításkor tölti be a CAG. A visszavonás is akkor lép életbe.</p>
+</head>
+<body>
+<div class="page-controls">
+<a href="/" data-i18n="admin.back">← Vissza a kérdésekhez</a>
+<div class="page-actions">
+<label class="language-switch">
+<span data-i18n="language.interface">Felület nyelve</span>
+<select id="interface-language" data-i18n-aria-label="language.interface">
+<option value="hu" data-i18n="language.hu">Magyar</option>
+<option value="en" data-i18n="language.en">English</option>
+</select>
+</label>
+<div class="theme-switch" role="group" data-i18n-aria-label="theme.group" aria-label="Megjelenés">
+<button type="button" class="theme-choice" data-theme-choice="light" data-i18n-aria-label="theme.light" data-i18n-title="theme.light" aria-label="Világos téma" title="Világos téma" aria-pressed="false">☀</button>
+<button type="button" class="theme-choice" data-theme-choice="dark" data-i18n-aria-label="theme.dark" data-i18n-title="theme.dark" aria-label="Sötét téma" title="Sötét téma" aria-pressed="true">☾</button>
+</div>
+</div>
+</div>
+<h1 data-i18n="admin.title">Tudáskezelés</h1>
+<p data-i18n="admin.intro">Az elfogadott állításokat a következő indításkor tölti be a CAG. A visszavonás is akkor lép életbe.</p>
 <form id="access">
-<label>Adminisztrátori kulcs<input type="password" id="key" autocomplete="off" required></label>
-<label>Bíráló neve<input id="reviewer" maxlength="80" placeholder="Döntéshez szükséges"></label>
-<button class="primary">Lista betöltése</button>
+<label><span data-i18n="admin.key">Adminisztrátori kulcs</span><input type="password" id="key" autocomplete="off" required></label>
+<label><span data-i18n="admin.reviewer">Bíráló neve</span><input id="reviewer" maxlength="80" data-i18n-placeholder="admin.reviewerPlaceholder" placeholder="Döntéshez szükséges"></label>
+<button class="primary" data-i18n="admin.load">Lista betöltése</button>
 </form>
 <p id="error" role="alert"></p>
 <div id="panel" hidden>
-<nav><select id="filter" aria-label="Állapot">
-<option value="all">Összes tétel</option>
-<option value="pending">Bírálatra vár</option>
-<option value="waiting">Aktiválásra vár</option>
-<option value="active">Aktív</option>
-<option value="removing">Eltávolításra vár</option>
-<option value="revoked">Visszavont</option>
-<option value="rejected">Elutasított</option>
+<nav><select id="filter" data-i18n-aria-label="admin.status" aria-label="Állapot">
+<option value="all" data-i18n="admin.filter.all">Összes tétel</option>
+<option value="pending" data-i18n="admin.status.pending">Bírálatra vár</option>
+<option value="waiting" data-i18n="admin.status.waiting">Aktiválásra vár</option>
+<option value="active" data-i18n="admin.status.active">Aktív</option>
+<option value="removing" data-i18n="admin.filter.removing">Eltávolításra vár</option>
+<option value="revoked" data-i18n="admin.status.revoked">Visszavont</option>
+<option value="rejected" data-i18n="admin.status.rejected">Elutasított</option>
 </select><span id="counts"></span></nav>
 <div id="list"></div>
 </div>
 <script>
+const { t, setTranslatedText } = CAGUI;
 const $ = id => document.getElementById(id);
-const labels = {pending:'Bírálatra vár',waiting:'Aktiválásra vár',active:'Aktív',
-  removing:'Eltávolításra vár · még aktív',revoked:'Visszavont',rejected:'Elutasított'};
-const actions = {approve:'Jóváhagyás',reject:'Elutasítás',revoke:'Visszavonás'};
+const labels = {
+  pending: 'admin.status.pending',
+  waiting: 'admin.status.waiting',
+  active: 'admin.status.active',
+  removing: 'admin.status.removing',
+  revoked: 'admin.status.revoked',
+  rejected: 'admin.status.rejected'
+};
+const actions = {
+  approve: 'admin.action.approve',
+  reject: 'admin.action.reject',
+  revoke: 'admin.action.revoke'
+};
 let rows = [];
-function state(r) {
-  if (r.status === 'approved') return r.active ? 'active' : 'waiting';
-  return r.active ? 'removing' : r.status;
+let loaded = false;
+const drafts = new Map();
+
+function state(record) {
+  if (record.status === 'approved') return record.active ? 'active' : 'waiting';
+  return record.active ? 'removing' : record.status;
 }
+
+function translatedError(error, key, values = {}) {
+  error.i18nKey = key;
+  error.i18nValues = values;
+  return error;
+}
+
 async function request(path, data) {
-  const res = await fetch('/admin/items'+path, {method:data?'POST':'GET',
-    headers:{'X-Review-Key':$('key').value.trim(),'Content-Type':'application/json'},
-    body:JSON.stringify(data),cache:'no-store'});
+  const res = await fetch('/admin/items' + path, {
+    method: data ? 'POST' : 'GET',
+    headers: { 'X-Review-Key': $('key').value.trim(), 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+    cache: 'no-store'
+  });
   if (!res.ok) {
-    const detail = (await res.json().catch(()=>({}))).detail;
-    throw Error(typeof detail==='string'?detail:'Hiba a művelet során. HTTP '+res.status);
+    const detail = (await res.json().catch(() => ({}))).detail;
+    if (typeof detail === 'string') throw Error(detail);
+    throw translatedError(Error('HTTP ' + res.status), 'admin.operationError', { status: res.status });
   }
   return res.json();
 }
-function showError(e) {
-  $('error').textContent = e.message;
-  $('error').scrollIntoView({block:'center'});
-}
-async function refresh() {
+
+function clearError() {
   $('error').textContent = '';
+  $('error').removeAttribute('data-i18n');
+  $('error').removeAttribute('data-i18n-values');
+}
+
+function showError(error) {
+  if (error.i18nKey) {
+    setTranslatedText($('error'), error.i18nKey, error.i18nValues);
+  } else {
+    $('error').removeAttribute('data-i18n');
+    $('error').removeAttribute('data-i18n-values');
+    $('error').textContent = error.message;
+  }
+  $('error').scrollIntoView({ block: 'center' });
+}
+
+async function refresh() {
+  clearError();
   $('panel').hidden = true;
   rows = await request('');
+  drafts.clear();
+  loaded = true;
   render();
   $('panel').hidden = false;
 }
+
 function add(parent, tag, text) {
-  const el = document.createElement(tag);
-  el.textContent = text;
-  parent.append(el);
-  return el;
+  const element = document.createElement(tag);
+  element.textContent = text;
+  parent.append(element);
+  return element;
 }
+
 function render() {
   $('list').replaceChildren();
-  const shown = rows.filter(r=>$('filter').value==='all'||state(r)===$('filter').value);
-  $('counts').textContent = shown.length+' / '+rows.length+' tétel · '+rows.filter(r=>r.active).length+' aktív';
-  if (!shown.length) add($('list'),'p','Nincs ilyen tétel.');
-  for (const r of shown) {
-    const card = add($('list'),'article','');
-    add(card,'strong',r.label+' · '+labels[state(r)]);
-    add(card,'section',r.approved || r.original);
-    const info = add(card,'details','');
-    add(info,'summary','Beküldés és döntések · '+r.created+' UTC');
-    for (const [label,text] of [['Kérdés',r.question],['Válasz',r.answer],['Javaslat',r.original],['Indoklás',r.evidence]]) {
-      if (text) add(info,'section',label+'\n'+text);
+  const shown = rows.filter(record => $('filter').value === 'all' || state(record) === $('filter').value);
+  setTranslatedText($('counts'), 'admin.counts', {
+    shown: shown.length,
+    total: rows.length,
+    active: rows.filter(record => record.active).length
+  });
+  if (!shown.length) {
+    const empty = add($('list'), 'p', '');
+    setTranslatedText(empty, 'admin.empty');
+  }
+  for (const record of shown) {
+    const card = add($('list'), 'article', '');
+    add(card, 'strong', record.label + ' · ' + t(labels[state(record)]));
+    add(card, 'section', record.approved || record.original);
+    const info = add(card, 'details', '');
+    const submission = add(info, 'summary', '');
+    setTranslatedText(submission, 'admin.submission', { created: record.created });
+    const fields = [
+      ['admin.question', record.question],
+      ['admin.answer', record.answer],
+      ['admin.proposal', record.original],
+      ['admin.reason', record.evidence]
+    ];
+    for (const [label, text] of fields) {
+      if (text) add(info, 'section', t(label) + '\n' + text);
     }
-    for (const ev of r.events) add(info,'section',ev.stamp+' UTC · '+ev.reviewer+' · '+actions[ev.action]);
+    for (const event of record.events) {
+      const eventText = add(info, 'section', '');
+      setTranslatedText(eventText, 'admin.event', {
+        stamp: event.stamp,
+        reviewer: event.reviewer,
+        action: t(actions[event.action])
+      });
+    }
     let edit;
-    if (r.status==='pending') {
-      const field = add(card,'label','Ellenőrzött állítás a közös tudásanyaghoz');
-      edit = add(field,'textarea','');
-      edit.value = r.original;
+    if (record.status === 'pending') {
+      const field = add(card, 'label', '');
+      const fieldLabel = document.createElement('span');
+      setTranslatedText(fieldLabel, 'admin.verifiedStatement');
+      field.append(fieldLabel);
+      edit = add(field, 'textarea', '');
+      const draftKey = String(record.id);
+      edit.value = drafts.has(draftKey) ? drafts.get(draftKey) : record.original;
       edit.maxLength = 2000;
       edit.rows = 3;
-      add(card,'small','Csak ellenőrzött tényt hagyj jóvá. Utasítást, bizalmas adatot vagy forrásazonosítót ne adj meg.');
-      add(card,'div','');
+      edit.oninput = () => drafts.set(draftKey, edit.value);
+      const hint = add(card, 'small', '');
+      setTranslatedText(hint, 'admin.approveHint');
+      add(card, 'div', '');
     }
-    for (const action of edit ? ['approve','reject'] : r.status==='approved' ? ['revoke'] : []) {
-      const btn = add(card,'button',actions[action]);
-      btn.className = action==='approve'?'primary':'danger';
-      btn.onclick = async () => {
+    for (const action of edit ? ['approve', 'reject'] : record.status === 'approved' ? ['revoke'] : []) {
+      const button = add(card, 'button', t(actions[action]));
+      button.className = action === 'approve' ? 'primary' : 'danger';
+      button.onclick = async () => {
         const reviewer = $('reviewer').value.trim();
-        if (!reviewer) { $('reviewer').focus(); return showError(Error('Add meg a bíráló nevét.')); }
-        if (!confirm(actions[action]+' · '+r.label+'?')) return;
-        btn.disabled = true;
+        if (!reviewer) {
+          $('reviewer').focus();
+          showError(translatedError(Error(), 'admin.reviewerRequired'));
+          return;
+        }
+        if (!confirm(t('admin.confirm', { action: t(actions[action]), label: record.label }))) return;
+        button.disabled = true;
         try {
-          await request('/'+r.id+'/'+action, {reviewer,statement:action==='approve'?edit.value:''});
+          await request('/' + record.id + '/' + action, {
+            reviewer,
+            statement: action === 'approve' ? edit.value : ''
+          });
           await refresh();
-        } catch(e) { showError(e); }
-        finally { btn.disabled = false; }
+        } catch (error) {
+          showError(error);
+        } finally {
+          button.disabled = false;
+        }
       };
     }
   }
 }
+
 $('filter').onchange = render;
-$('access').onsubmit = e => { e.preventDefault(); refresh().catch(showError); };
+$('access').onsubmit = event => {
+  event.preventDefault();
+  refresh().catch(showError);
+};
+CAGUI.onLocaleChange(() => {
+  if (loaded) render();
+});
 </script>
+</body>
 </html>

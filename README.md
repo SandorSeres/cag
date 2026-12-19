@@ -11,6 +11,13 @@ Kontextus-alapú kérdező: a `knowledge/` mappába dobott anyagok alapján vál
 ./logs.sh       # logs; ./logs.sh --no-follow gives a snapshot
 ```
 
+## Felület
+
+A kérdező és a tudáskezelő oldalon is választható magyar vagy angol felületnyelv, valamint
+világos vagy sötét megjelenés. A beállítások a böngésző `localStorage`-ában maradnak meg.
+A nyelvválasztó csak a felületet változtatja: a modell válasza továbbra is a kérdés nyelvén
+készül, és a különböző nyelvű forrásokat együtt használja.
+
 A `shared-local` szervernek élnie kell a `:8013`-on, különben a `start.sh` elindulás nélkül
 kilép. Kérdés:
 

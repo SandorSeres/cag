@@ -337,6 +337,12 @@ async def index():
                                      "static", "index.html"))
 
 
+@app.get("/ui.js")
+async def ui_js():
+    return FileResponse(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                     "static", "ui.js"), media_type="application/javascript")
+
+
 @app.post("/ask")
 async def ask_endpoint(q: Q):
     d = await ask(q.question)
