@@ -31,6 +31,8 @@ label.language-switch{display:inline-flex;align-items:center;gap:6px;flex:0 0 au
 .theme-switch{display:inline-flex;gap:4px}
 .theme-choice{margin:0;padding:6px 9px}
 .theme-choice.active{background:var(--primary);border-color:var(--primary-border);color:#fff}
+.override-note{background:var(--panel);border:1px solid var(--primary-border);border-left:4px solid var(--primary-border);border-radius:8px;padding:12px 14px;margin:14px 0}
+.override-note span{color:var(--fg)}
 </style>
 </head>
 <body>
@@ -52,6 +54,7 @@ label.language-switch{display:inline-flex;align-items:center;gap:6px;flex:0 0 au
 </div>
 <h1 data-i18n="admin.title">Tudáskezelés</h1>
 <p data-i18n="admin.intro">Az elfogadott állításokat a következő indításkor tölti be a CAG. A visszavonás is akkor lép életbe.</p>
+<p class="override-note"><strong data-i18n="admin.overrideNoteTitle">Fontos: felülírás</strong> <span data-i18n="admin.overrideNote">A Felülírandó forrás mezőbe azt az azonosítót írd, amelyet az új állítás felülír (például D003). Üresen hagyva csak kiegészítő ismeret lesz.</span></p>
 <form id="access">
 <label><span data-i18n="admin.key">Adminisztrátori kulcs</span><input type="password" id="key" autocomplete="off" required></label>
 <label><span data-i18n="admin.reviewer">Bíráló neve</span><input id="reviewer" maxlength="80" data-i18n-placeholder="admin.reviewerPlaceholder" placeholder="Döntéshez szükséges"></label>
@@ -84,7 +87,8 @@ const labels = {
 const actions = {
   approve: 'admin.action.approve',
   reject: 'admin.action.reject',
-  revoke: 'admin.action.revoke'
+  revoke: 'admin.action.revoke',
+  delete: 'admin.action.delete'
 };
 let rows = [];
 let loaded = false;
@@ -166,6 +170,10 @@ function render() {
     const card = add($('list'), 'article', '');
     add(card, 'strong', record.label + ' · ' + t(labels[state(record)]));
     add(card, 'section', record.approved || record.original);
+    if (record.status === 'approved' && record.supersedes) {
+      const override = add(card, 'small', '');
+      setTranslatedText(override, 'admin.overrideActive', { target: record.supersedes });
+    }
     const info = add(card, 'details', '');
     const submission = add(info, 'summary', '');
     setTranslatedText(submission, 'admin.submission', { created: record.created });
@@ -173,7 +181,9 @@ function render() {
       ['admin.question', record.question],
       ['admin.answer', record.answer],
       ['admin.proposal', record.original],
-      ['admin.reason', record.evidence]
+      ['admin.reason', record.evidence],
+      ['admin.supersedes', record.supersedes],
+      ['admin.effectiveAt', record.effective_at]
     ];
     for (const [label, text] of fields) {
       if (text) add(info, 'section', t(label) + '\n' + text);
@@ -188,21 +198,51 @@ function render() {
     }
     let edit;
     if (record.status === 'pending') {
+      const draftKey = String(record.id);
+      const draft = drafts.get(draftKey) || {};
       const field = add(card, 'label', '');
       const fieldLabel = document.createElement('span');
       setTranslatedText(fieldLabel, 'admin.verifiedStatement');
       field.append(fieldLabel);
-      edit = add(field, 'textarea', '');
-      const draftKey = String(record.id);
-      edit.value = drafts.has(draftKey) ? drafts.get(draftKey) : record.original;
-      edit.maxLength = 2000;
-      edit.rows = 3;
-      edit.oninput = () => drafts.set(draftKey, edit.value);
+      const statementInput = add(field, 'textarea', '');
+      statementInput.maxLength = 2000;
+      statementInput.rows = 3;
+      statementInput.value = Object.prototype.hasOwnProperty.call(draft, 'statement') ? draft.statement : record.original;
+      const supersedesField = add(card, 'label', '');
+      const supersedesLabel = document.createElement('span');
+      setTranslatedText(supersedesLabel, 'admin.supersedes');
+      supersedesField.append(supersedesLabel);
+      const supersedesInput = add(supersedesField, 'input', '');
+      supersedesInput.maxLength = 100;
+      supersedesInput.placeholder = 'D001/P03 · M0001';
+      supersedesInput.value = Object.prototype.hasOwnProperty.call(draft, 'supersedes') ? draft.supersedes : (record.supersedes || '');
+      const effectiveField = add(card, 'label', '');
+      const effectiveLabel = document.createElement('span');
+      setTranslatedText(effectiveLabel, 'admin.effectiveAt');
+      effectiveField.append(effectiveLabel);
+      const effectiveInput = add(effectiveField, 'input', '');
+      effectiveInput.maxLength = 50;
+      effectiveInput.placeholder = '2026-12-19 · 2026-12-19T10:00:00';
+      effectiveInput.value = Object.prototype.hasOwnProperty.call(draft, 'effective_at') ? draft.effective_at : (record.effective_at || '');
+      edit = { statement: statementInput, supersedes: supersedesInput, effective_at: effectiveInput };
+      const saveDraft = () => drafts.set(draftKey, {
+        statement: statementInput.value,
+        supersedes: supersedesInput.value,
+        effective_at: effectiveInput.value
+      });
+      for (const input of Object.values(edit)) input.oninput = saveDraft;
       const hint = add(card, 'small', '');
       setTranslatedText(hint, 'admin.approveHint');
+      const overrideHint = add(card, 'small', '');
+      setTranslatedText(overrideHint, 'admin.supersedesHint');
+      const effectiveHint = add(card, 'small', '');
+      setTranslatedText(effectiveHint, 'admin.effectiveAtHint');
       add(card, 'div', '');
     }
-    for (const action of edit ? ['approve', 'reject'] : record.status === 'approved' ? ['revoke'] : []) {
+    const availableActions = edit ? ['approve', 'reject'] :
+      record.status === 'approved' ? ['revoke'] :
+      record.status === 'revoked' ? ['delete'] : [];
+    for (const action of availableActions) {
       const button = add(card, 'button', t(actions[action]));
       button.className = action === 'approve' ? 'primary' : 'danger';
       button.onclick = async () => {
@@ -212,12 +252,17 @@ function render() {
           showError(translatedError(Error(), 'admin.reviewerRequired'));
           return;
         }
-        if (!confirm(t('admin.confirm', { action: t(actions[action]), label: record.label }))) return;
+        const confirmation = action === 'delete'
+          ? t('admin.confirmDelete', { label: record.label })
+          : t('admin.confirm', { action: t(actions[action]), label: record.label });
+        if (!confirm(confirmation)) return;
         button.disabled = true;
         try {
           await request('/' + record.id + '/' + action, {
             reviewer,
-            statement: action === 'approve' ? edit.value : ''
+            statement: action === 'approve' ? edit.statement.value : '',
+            supersedes: action === 'approve' ? edit.supersedes.value : '',
+            effective_at: action === 'approve' ? edit.effective_at.value : ''
           });
           await refresh();
         } catch (error) {

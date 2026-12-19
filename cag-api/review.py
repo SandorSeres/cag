@@ -4,6 +4,7 @@ import re
 import secrets
 import sqlite3
 from contextlib import contextmanager
+from datetime import date, datetime
 from pathlib import Path
 
 from fastapi import Depends, Header, HTTPException, Response
@@ -16,11 +17,15 @@ class Suggestion(BaseModel):
     question: str = Field(default="", max_length=8000)
     answer: str = Field(default="", max_length=32000)
     evidence: str = Field(default="", max_length=500)
+    supersedes: str = Field(default="", max_length=100)
+    effective_at: str = Field(default="", max_length=50)
 
 
 class Decision(BaseModel):
     reviewer: str = Field(min_length=1, max_length=80)
     statement: str = Field(default="", max_length=2000)
+    supersedes: str | None = Field(default=None, max_length=100)
+    effective_at: str | None = Field(default=None, max_length=50)
 
 
 def code(number):
@@ -32,6 +37,67 @@ def clean(value):
     if not value or re.search(r"\[(?:D|P|M)\d+|<\|", value, re.I):
         raise HTTPException(422, "Adj meg szöveget forrásazonosítók és vezérlőjelek nélkül.")
     return value
+
+
+SOURCE_REFERENCE = re.compile(r"^(?:D\d{3,}(?:/P\d{2,})?|M\d{4,})$", re.I)
+SNAPSHOT_HEADER = re.compile(r"^## \[(M\d+)\]\s*$")
+SNAPSHOT_METADATA_KEYS = {"Approved-By", "Approved-At", "Supersedes", "Effective-At"}
+
+
+def clean_reference(value, number=None):
+    value = value.strip().upper()
+    if value.startswith("[") and value.endswith("]"):
+        value = value[1:-1].strip()
+    if not value:
+        return ""
+    if not SOURCE_REFERENCE.fullmatch(value):
+        raise HTTPException(422, "A felülírandó forrás Dxxx, Dxxx/Pxx vagy Mxxxx formátumú legyen.")
+    if number is not None and value == code(number):
+        raise HTTPException(422, "A tétel nem hivatkozhat önmagára.")
+    return value
+
+
+def clean_effective_at(value):
+    value = value.strip()
+    if not value:
+        return ""
+    try:
+        return date.fromisoformat(value).isoformat()
+    except ValueError:
+        pass
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00")).isoformat()
+    except ValueError:
+        raise HTTPException(422, "A hatályosság ISO 8601 dátum vagy dátum-idő legyen.")
+
+
+def parse_snapshot(text):
+    records = []
+    current = None
+    for line in text.splitlines():
+        match = SNAPSHOT_HEADER.fullmatch(line)
+        if match:
+            current = {"id": match.group(1), "metadata": {}, "lines": []}
+            records.append(current)
+        elif current is not None:
+            current["lines"].append(line)
+    for record in records:
+        lines = record.pop("lines")
+        separator_index = None
+        metadata = {}
+        for index, metadata_line in enumerate(lines):
+            if metadata_line == "---":
+                if metadata:
+                    separator_index = index
+                    record["metadata"] = metadata
+                break
+            key, has_colon, value = metadata_line.partition(":")
+            if not has_colon or key not in SNAPSHOT_METADATA_KEYS:
+                break
+            metadata[key] = value.strip()
+        statement_lines = lines if separator_index is None else lines[separator_index + 1:]
+        record["statement"] = "\n".join(statement_lines).strip()
+    return records
 
 
 class Review:
@@ -51,21 +117,30 @@ class Review:
                 CREATE TABLE IF NOT EXISTS items(
                     id INTEGER PRIMARY KEY AUTOINCREMENT, original TEXT NOT NULL,
                     question TEXT, answer TEXT, evidence TEXT,
+                    supersedes TEXT, effective_at TEXT,
                     created TEXT DEFAULT CURRENT_TIMESTAMP,
                     status TEXT DEFAULT 'pending', approved TEXT);
                 CREATE TABLE IF NOT EXISTS events(
                     item INTEGER, action TEXT, reviewer TEXT,
                     stamp TEXT DEFAULT CURRENT_TIMESTAMP);
             """)
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(items)")}
+            for column in ("supersedes", "effective_at"):
+                if column not in columns:
+                    db.execute(f"ALTER TABLE items ADD COLUMN {column} TEXT")
             db.execute("BEGIN IMMEDIATE")
             self.export(db)
             self.snapshot = self.md.read_text(encoding="utf-8")
         self.sources = {}
-        for line in self.snapshot.splitlines():
-            if line.startswith("## ["):
-                ident = line[4:-1]
-                self.sources[ident] = dict(id=ident, document="Jóváhagyott ismeret · " + ident,
-                                           page=None)
+        for record in parse_snapshot(self.snapshot):
+            ident = record["id"]
+            metadata = record["metadata"]
+            if metadata.get("Supersedes"):
+                label = (f"Emberi jóváhagyású felülírás · {ident} · "
+                         f"felülírja: {metadata['Supersedes']}")
+            else:
+                label = "Emberi jóváhagyású ismeret · " + ident
+            self.sources[ident] = dict(id=ident, document=label, page=None)
 
     @contextmanager
     def db(self):
@@ -78,8 +153,28 @@ class Review:
             conn.close()
 
     def export(self, db):
-        rows = db.execute("SELECT id, approved FROM items WHERE status='approved' ORDER BY id")
-        parts = [f"## [{code(r['id'])}]\n{r['approved']}\n" for r in rows]
+        rows = db.execute("""
+            SELECT i.*,
+                   (SELECT e.reviewer FROM events e
+                    WHERE e.item=i.id AND e.action='approve'
+                    ORDER BY e.rowid DESC LIMIT 1) AS approved_by,
+                   (SELECT e.stamp FROM events e
+                    WHERE e.item=i.id AND e.action='approve'
+                    ORDER BY e.rowid DESC LIMIT 1) AS approved_at
+            FROM items i WHERE i.status='approved' ORDER BY i.id
+        """)
+        parts = []
+        for row in rows:
+            metadata = []
+            for key, value in (("Approved-By", row["approved_by"]),
+                               ("Approved-At", row["approved_at"]),
+                               ("Supersedes", row["supersedes"]),
+                               ("Effective-At", row["effective_at"])):
+                if value:
+                    metadata.append(f"{key}: {value}")
+            header = f"## [{code(row['id'])}]\n"
+            body = "\n".join(metadata + ["---", row["approved"]]) if metadata else row["approved"]
+            parts.append(header + body + "\n")
         tmp = self.md.with_suffix(".tmp")
         tmp.write_text("\n".join(parts), encoding="utf-8")
         os.replace(tmp, self.md)
@@ -102,6 +197,10 @@ class Review:
             with self.db() as db:
                 row = db.execute("INSERT INTO items(original,question,answer,evidence) VALUES(?,?,?,?)",
                                  (s.statement.strip(), s.question, s.answer, s.evidence))
+                supersedes = clean_reference(s.supersedes, row.lastrowid)
+                effective_at = clean_effective_at(s.effective_at)
+                db.execute("UPDATE items SET supersedes=?, effective_at=? WHERE id=?",
+                           (supersedes, effective_at, row.lastrowid))
                 return {"id": code(row.lastrowid)}
 
         @app.get("/admin/items", dependencies=private)
@@ -118,6 +217,22 @@ class Review:
 
         @app.post("/admin/items/{number}/{action}", dependencies=private)
         def decide(number: int, action: str, decision: Decision):
+            if action == "delete":
+                clean(decision.reviewer)
+                with self.db() as db:
+                    current = db.execute("SELECT status FROM items WHERE id=?",
+                                         (number,)).fetchone()
+                    if current is None:
+                        raise HTTPException(404)
+                    if current["status"] != "revoked":
+                        raise HTTPException(409, "Csak visszavont tételt lehet véglegesen törölni.")
+                    result = db.execute("DELETE FROM items WHERE id=? AND status='revoked'",
+                                        (number,))
+                    if result.rowcount != 1:
+                        raise HTTPException(409, "A tétel állapota megváltozott. Frissítsd a listát.")
+                    db.execute("DELETE FROM events WHERE item=?", (number,))
+                return {"status": "deleted", "active": code(number) in self.sources,
+                        "deleted": True}
             transitions = {"approve": ("pending", "approved"), "reject": ("pending", "rejected"),
                            "revoke": ("approved", "revoked")}
             if action not in transitions:
@@ -126,10 +241,20 @@ class Review:
             reviewer = clean(decision.reviewer)
             statement = clean(decision.statement) if action == "approve" else None
             with self.db() as db:
-                result = db.execute("""UPDATE items SET status=?, approved=coalesce(?,approved)
-                                       WHERE id=? AND status=?""", (after, statement, number, before))
-                if not result.rowcount:
+                current = db.execute("SELECT * FROM items WHERE id=? AND status=?",
+                                     (number, before)).fetchone()
+                if current is None:
                     raise HTTPException(409, "A tétel állapota megváltozott. Frissítsd a listát.")
+                if action == "approve":
+                    supersedes = (current["supersedes"] if decision.supersedes is None
+                                  else clean_reference(decision.supersedes, number))
+                    effective_at = (current["effective_at"] if decision.effective_at is None
+                                    else clean_effective_at(decision.effective_at))
+                    db.execute("""UPDATE items SET status='approved', approved=?, supersedes=?,
+                                  effective_at=? WHERE id=?""",
+                               (statement, supersedes, effective_at, number))
+                else:
+                    db.execute("UPDATE items SET status=? WHERE id=?", (after, number))
                 db.execute("INSERT INTO events(item,action,reviewer) VALUES(?,?,?)",
                            (number, action, reviewer))
                 if action != "reject":

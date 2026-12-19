@@ -179,13 +179,49 @@ a javaslatküldés önmagában nincs hitelesítéshez kötve. Használd a Secure
    A gateway a hivatkozás létezését ellenőrzi. A szöveges állítás helyességét a bíráló ellenőrzi.
    Vond vissza a teszttételt és indítsd újra a gatewayt. Addig az előző állítás még aktív.
 
+### Emberi jóváhagyású felülírás
+
+A jóváhagyott `M` tétel alapértelmezésben **kiegészítő ismeret**. Ha a bíráló a
+**Felülírandó forrás** mezőbe kifejezetten megad egy `Dxxx`, `Dxxx/Pxx` vagy `Mxxxx`
+azonosítót, akkor az M tétel állítása felülírja a megnevezett forrás állítását. A
+`Supersedes` mező nélkül nincs automatikus felülírás. A hivatkozott forrás az eredeti
+dokumentumban továbbra is megmarad; a prompt szabálya határozza meg az elsőbbséget.
+A válasz forráslistájában az ilyen tétel **emberi jóváhagyású felülírásként** látható.
+
+A jóváhagyáskor a **Hatályosság** mezőbe ISO 8601 dátum vagy dátum-idő adható meg.
+Ez a promptban látható `Effective-At` megjegyzés; nem ütemezett automatikus aktiválás.
+A mezők üresen hagyhatók. A tétel nem hivatkozhat önmagára.
+
+A Markdown-export az alábbi formátumot használja:
+
+```markdown
+## [M0002]
+Approved-By: Sándor
+Approved-At: 2026-12-19 10:00:00
+Supersedes: D001/P03
+Effective-At: 2026-12-19
+---
+A jelzés ibolya.
+```
+
+Ha magát a forrásdokumentumot javítod, arra nincs szükség M tételre: a frissített
+`D` forrás önmagában is a tudásanyag részévé válik. A jóváhagyott tételek és a
+visszavonások csak a gateway újraindításakor lépnek életbe.
+
 ### Üzemeltetés
 
 - A forrás a `/review/knowledge.db` SQLite-adatbázis. A döntések UTC-idővel naplózódnak.
   A jóváhagyás és a visszavonás atomi fájlcserével frissíti a Markdown-exportot.
   Induláskor a gateway ismét előállítja és beolvassa a fájlt. Kézi módosításai elvesznek.
-  A név, az indoklás és az előzmény kimarad a promptból. A tételek az eredeti dokumentumok
+  A kérdés, a modell válasza, az indoklás és a döntési előzmény nem kerül a promptba.
+  A bíráló neve és a jóváhagyás ideje azonban igen, mert az export `Approved-By` és
+  `Approved-At` mezői a modellnek átadott rendszerüzenet részei. Személyes vagy
+  névtelen bírálat esetén ezt vedd figyelembe. A tételek az eredeti dokumentumok
   után kerülnek be, ezért az export nem változtatja meg a D-azonosítókat.
+- A **Visszavonás** után a tétel a **Tudáskezelés** oldalon **Végleges törlés** gombbal
+  is törölhető. Csak `revoked` állapotú tétel törölhető; a törlés a tételt és az összes
+  döntési eseményét eltávolítja az SQLite-adatbázisból. A már futó prompt miatt a
+  tényleges eltávolításhoz itt is gateway-újraindítás szükséges.
 - Egyetlen gateway-folyamatot használj. A felülvizsgálat nem hívja a modellt.
   Ha az új tételekkel túl nagy lenne a prompt, indítsd `LOAD_APPROVED=0 ./start.sh`
   paranccsal, vond vissza a problémás tételeket, majd futtasd újra a `./start.sh`-t.

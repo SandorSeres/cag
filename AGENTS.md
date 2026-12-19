@@ -11,6 +11,8 @@ container that exits before the gateway starts.
   the model server is owned by another stack (`basalt-qwen38-spark-basalt-1`, host port 8013).
 - `cag-api/app.py` — the whole API: knowledge loader, prompt, `/ask`, `/ask/stream`, and the
   chat UI at `/`.
+- `cag-api/review.py` — suggestion storage, admin decisions, approved-knowledge export, and
+  human-approved override metadata.
 - `cag-api/static/index.html` — the chat UI. Plain HTML/JS, no build step; served by
   `FileResponse`, not a `StaticFiles` mount, so it needs no extra path config.
 - `cag-api/static/ui.js` — shared plain-JS theme and Hungarian/English interface localization,
@@ -192,10 +194,34 @@ text, so `CHATML_OVERHEAD_TOKENS` covers it. A token count alone is not comparab
 
 ## Testing Guidelines
 
-No test suite exists. Validate the pipeline end to end: drop a PDF in `knowledge/`, confirm
-`pdf-prep` logs `OK`, confirm the merged tree has no `.pdf`, and ask the gateway about text that
-exists only in the PDF. If adding tests, use `pytest` plus `pytest-asyncio` in `cag-api/tests/test_*.py` and mock the LLM
-HTTP call so no GPU or running server is required.
+The review API tests use `pytest` in `cag-api/tests/test_*.py` and mock the LLM HTTP call, so no
+GPU or running server is required. Run them with
+`python -m pytest -q cag-api/tests/test_review.py`. Also validate the pipeline end to end: drop a
+PDF in `knowledge/`, confirm `pdf-prep` logs `OK`, confirm the merged tree has no `.pdf`, and ask
+the gateway about text that exists only in the PDF.
+
+## Approved Knowledge Overrides
+
+- Approved `M` items are additional facts unless the reviewer explicitly supplies
+  `supersedes` with a `Dxxx`, `Dxxx/Pxx`, or `Mxxxx` reference. An explicit reference gives
+  the approved statement precedence over the named source; without it, no override occurs.
+  Self-references and malformed references are rejected. The original source remains in the
+  prompt, and the trusted system prompt explains the precedence rule; do not move that rule
+  into untrusted approved statement text.
+- The export contains `Approved-By`, `Approved-At`, optional `Supersedes`, and optional
+  `Effective-At` metadata followed by `---` and the approved statement. Existing databases
+  are migrated with `ALTER TABLE`; omitted decision metadata retains the submitted value,
+  while an explicitly empty value clears it. `Effective-At` is prompt metadata, not a
+  scheduled activation mechanism.
+- Reviewer names and approval timestamps are sent to the model in the system prompt. The
+  question, model answer, rationale, and decision history are not exported. Source labels
+  identify human-approved facts and explicit overrides in API/UI source lists.
+- Only revoked items can be permanently deleted from the admin UI/API. Deletion requires
+  the admin key and reviewer name and removes both the item and its events from SQLite;
+  pending, approved, and rejected items must not be deleted. A running gateway still needs
+  a restart before the removed item disappears from its prompt.
+- Approved knowledge and revocations require a gateway restart. Keep `SYSTEM` byte-identical
+  across requests for prefix caching, and do not add request-specific data to it.
 
 ## Architecture Notes
 
