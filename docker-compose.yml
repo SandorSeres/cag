@@ -44,9 +44,9 @@ services:
       # A hard ablak = modell kontextus - CAG_MAX_TOKENS.
       - KNOWLEDGE_MAX_TOKENS=${KNOWLEDGE_MAX_TOKENS:-}
       # A valasz es a gondolatmenet ugyanabbol a keretbol fizet (lasd app.py).
-      # A reasoning ertek opcionalis, szerver/model-specifikus; nincs compose-alapertelmezes.
+      # A reasoning ertek alapertelmezese low; a shellben felulirhato, a none kikapcsolja.
       - CAG_MAX_TOKENS=${CAG_MAX_TOKENS:-4096}
-      - CAG_REASONING_EFFORT
+      - CAG_REASONING_EFFORT=${CAG_REASONING_EFFORT:-low}
       # A modell szerver MAX_SEQS értékével együtt kell emelni; alapértelmezetten 2.
       - CAG_CONCURRENCY=${CAG_CONCURRENCY:-2}
     volumes:

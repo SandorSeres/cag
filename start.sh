@@ -55,9 +55,9 @@ elif k["too_large"]:
           f"csökkentsd a knowledge/ konyvtarat.")
 PY
         echo
-        echo "Kesz. Kerdes (CAG_MAX_TOKENS=${CAG_MAX_TOKENS:-4096}, CAG_REASONING_EFFORT=${CAG_REASONING_EFFORT:-<szerver default>}, CAG_CONCURRENCY=${CAG_CONCURRENCY:-2}):"
+        echo "Kesz. Kerdes (CAG_MAX_TOKENS=${CAG_MAX_TOKENS:-4096}, CAG_REASONING_EFFORT=${CAG_REASONING_EFFORT:-low}, CAG_CONCURRENCY=${CAG_CONCURRENCY:-2}):"
         echo "  curl -s localhost:$CAG_PORT/ask -H 'content-type: application/json' -d '{\"question\":\"...\"}'"
-        echo "Megel: ./stop.sh   Naperok: ./logs.sh"
+        echo "Leállítás: ./stop.sh   Naplók: ./logs.sh"
         exit 0
     fi
     sleep 2

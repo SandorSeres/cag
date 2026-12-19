@@ -98,7 +98,7 @@ Mindegyik a `docker-compose.yml`-ben van, és a shellből felülírható:
 | `KNOWLEDGE_MAX_TOKENS` | automatikus | üresen a soft korlát a hard ablak 75%-a; értéket adva annak opcionális felső határaként működik |
 | `CAG_MAX_TOKENS` | `4096` | válasz+gondolkodás közös kerete |
 | `CAG_CONCURRENCY` | `2` (Compose) | a CAG párhuzamos LLM-kéréseinek száma; a modell `MAX_SEQS` értékét nem lépheti túl |
-| `CAG_REASONING_EFFORT` | nincs alapértelmezett | opcionális, szerver/model-specifikus érték; üres vagy `none` = mező kihagyva |
+| `CAG_REASONING_EFFORT` | `low` | szerver/model-specifikus érték; a shellben felülírható, `none` = mező kihagyva |
 | `CAG_PORT` | `8091` | host port (a `8080`-at az open-webui foglalja) |
 | `LLM_URL` | `:8013` | az OpenAI-kompatibilis szerver |
 | `CAG_UID`/`CAG_GID` | `1004` | a kontenerok futási joga (lásd `AGENTS.md`) |
