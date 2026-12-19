@@ -50,7 +50,7 @@ therefore starts with an empty corpus and `/ask` answers from nothing until some
 - `docker compose logs -f pdf-prep` — which PDFs converted, which were skipped.
 - `docker compose up -d` — re-run PDF conversion after editing `knowledge/`, no rebuild needed.
 - Iterate without rebuilding:
-  `pip install fastapi uvicorn httpx tiktoken`, then
+  `pip install fastapi uvicorn httpx tiktoken tzdata`, then
   `LLM_URL=http://localhost:8013/v1 KNOWLEDGE_DIR=./knowledge MERGE_SOURCES= \`
   `uvicorn app:app --reload --port 8091` (from `cag-api/`). Needs the same deps as the image,
   `tiktoken` included: `app.py` imports it at module level, so a host without it fails at import.
@@ -211,8 +211,13 @@ the gateway about text that exists only in the PDF.
 - The export contains `Approved-By`, `Approved-At`, optional `Supersedes`, and optional
   `Effective-At` metadata followed by `---` and the approved statement. Existing databases
   are migrated with `ALTER TABLE`; omitted decision metadata retains the submitted value,
-  while an explicitly empty value clears it. `Effective-At` is prompt metadata, not a
-  scheduled activation mechanism.
+  while an explicitly empty value clears it. Evaluate effective dates at export and
+  startup (Europe/Budapest unless an offset is given). Never mutate a live prefix.
+- Keep the path-to-ID registry in the review database across corpus rebuilds.
+  A D override pins the current text digest at submission and approval. Never infer
+  missing legacy digests from current file ordering. Exclude unresolved targets,
+  changed versions, cycles and dependent items from the export. Keep the records
+  visible for review. Without REVIEW_DIR only transient sorted numbering is available.
 - Reviewer names and approval timestamps are sent to the model in the system prompt. The
   question, model answer, rationale, and decision history are not exported. Source labels
   identify human-approved facts and explicit overrides in API/UI source lists.

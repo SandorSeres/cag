@@ -112,25 +112,25 @@ def test_explicit_override_is_exported_and_loaded(boot):
         assert client.post("/suggestions", json={
             "statement": "Javasolt javítás",
             "supersedes": "d001/p03",
-            "effective_at": "2026-12-19"
+            "effective_at": "2020-12-19"
         }).status_code == 201
         response = client.post("/admin/items/1/approve", headers=key, json={
             "reviewer": "Sándor",
             "statement": "A jelzés ibolya.",
             "supersedes": "d001/p03",
-            "effective_at": "2026-12-19"
+            "effective_at": "2020-12-19"
         })
         assert response.status_code == 200
         exported = mod.review.md.read_text()
         assert "Supersedes: D001/P03" in exported
-        assert "Effective-At: 2026-12-19" in exported
+        assert "Effective-At: 2020-12-19" in exported
         record = client.get("/admin/items", headers=key).json()[0]
         assert record["supersedes"] == "D001/P03"
-        assert record["effective_at"] == "2026-12-19"
+        assert record["effective_at"] == "2020-12-19"
 
     mod, client, _, _ = boot()
     assert "Supersedes: D001/P03" in mod.SYSTEM
-    assert "Effective-At: 2026-12-19" in mod.SYSTEM
+    assert "Effective-At: 2020-12-19" in mod.SYSTEM
     assert "kifejezetten" in mod.SYSTEM
     assert "elsőbbséget élvez" in mod.SYSTEM
     assert "felülírja: D001/P03" in mod.SOURCE_INDEX["M0001"]["document"]
@@ -146,7 +146,7 @@ def test_approval_metadata_retention_and_clearing(boot):
         client.post("/suggestions", json={
             "statement": "Első javaslat",
             "supersedes": "D001",
-            "effective_at": "2026-12-19"
+            "effective_at": "2020-12-19"
         })
         client.post("/admin/items/1/approve", headers=key, json={
             "reviewer": "Bíráló", "statement": "Első jóváhagyott állítás"
@@ -154,7 +154,7 @@ def test_approval_metadata_retention_and_clearing(boot):
         client.post("/suggestions", json={
             "statement": "Második javaslat",
             "supersedes": "D001/P03",
-            "effective_at": "2026-12-19T10:00:00"
+            "effective_at": "2020-12-19T10:00:00"
         })
         client.post("/admin/items/2/approve", headers=key, json={
             "reviewer": "Bíráló", "statement": "Második jóváhagyott állítás",
@@ -162,7 +162,7 @@ def test_approval_metadata_retention_and_clearing(boot):
         })
         records = {item["label"]: item for item in client.get("/admin/items", headers=key).json()}
         assert records["M0001"]["supersedes"] == "D001"
-        assert records["M0001"]["effective_at"] == "2026-12-19"
+        assert records["M0001"]["effective_at"] == "2020-12-19"
         assert records["M0002"]["supersedes"] == ""
         assert records["M0002"]["effective_at"] == ""
         exported = mod.review.md.read_text()
@@ -246,3 +246,98 @@ def test_only_revoked_items_can_be_permanently_deleted(boot):
         with mod.review.db() as db:
             assert db.execute("SELECT COUNT(*) FROM events WHERE item=3").fetchone()[0] == 0
             assert db.execute("SELECT COUNT(*) FROM events WHERE item=2").fetchone()[0] == 1
+
+
+def approve(client, key, target="", effective="", statement="Javított tény"):
+    result = client.post("/suggestions", json={"statement": statement, "supersedes": target,
+                                                "effective_at": effective})
+    assert result.status_code == 201
+    number = int(result.json()["id"][1:])
+    decision = {"reviewer": "Bíráló", "statement": statement}
+    assert client.post(f"/admin/items/{number}/approve", headers=key, json=decision).status_code == 200
+
+
+def test_stable_ids_and_version_guard(boot, tmp_path):
+    mod, client, key, _ = boot()
+    approve(client, key, "D001/P03")
+    docs = tmp_path / "docs"
+    (docs / "a.txt").write_text("[P03]\nMásik")
+    mod, client, key, _ = boot()
+    assert mod.SOURCE_INDEX["D001/P03"]["document"] == "z.txt"
+    assert mod.SOURCE_INDEX["D002"]["document"] == "a.txt"
+    assert "M0001" in mod.SOURCE_INDEX
+    (docs / "z.txt").unlink()
+    (docs / "b.txt").write_text("[P03]\nÚj")
+    mod, client, key, _ = boot()
+    assert "D001" not in mod.SOURCE_INDEX and "D003" in mod.SOURCE_INDEX
+    assert "Javított tény" not in mod.SYSTEM
+    (docs / "z.txt").write_text("[P03]\nÚj változat")
+    mod, client, key, _ = boot()
+    assert "D001/P03" in mod.SOURCE_INDEX and "M0001" not in mod.SOURCE_INDEX
+    assert client.get("/admin/items", headers=key).json()[0]["eligibility"] == "blocked"
+
+
+def test_recheck_on_approval_and_legacy_override(boot, tmp_path):
+    mod, client, key, _ = boot()
+    approve(client, key, "D001")
+    with mod.review.db() as db:
+        db.execute("UPDATE items SET target_version=NULL")
+    client.post("/suggestions", json={"statement": "B", "supersedes": "D001"})
+    (tmp_path / "docs" / "z.txt").write_text("Más tartalom")
+    mod, client, key, _ = boot()
+    assert "M0001" not in mod.SOURCE_INDEX
+    decision = {"reviewer": "Teszt", "statement": "B"}
+    assert client.post("/admin/items/2/approve", headers=key, json=decision).status_code == 409
+
+
+def test_missing_references_and_revoked_chain(boot):
+    mod, client, key, _ = boot()
+    approve(client, key)
+    approve(client, key, "M0001", statement="Második")
+    mod, client, key, _ = boot()
+    assert "M0002" in mod.SOURCE_INDEX
+    decision = {"reviewer": "Teszt", "statement": "B"}
+    assert client.post("/admin/items/1/revoke", headers=key, json=decision).status_code == 200
+    assert "M0002" in mod.SOURCE_INDEX and not mod.review.md.read_text()
+    client.post("/suggestions", json={"statement": "Új"})
+    for target in ["D999", "D001/P04", "M9999", "M0001", "M0002"]:
+        data = {"statement": "Új", "supersedes": target}
+        assert client.post("/suggestions", json=data).status_code == 422
+        assert client.post("/admin/items/3/approve", headers=key, json={**decision, **data}).status_code == 422
+    mod, _, _, _ = boot()
+    assert "M0002" not in mod.SOURCE_INDEX
+
+
+def test_future_activation_and_timezone(boot, monkeypatch):
+    from datetime import datetime, timezone
+
+    mod, client, key, _ = boot()
+    review = sys.modules["review"]
+    assert review.effective_time("2026-07-01") == datetime(2026, 6, 30, 22, tzinfo=timezone.utc)
+    assert review.effective_time("2026-01-01T04:30:00+05:30") == review.effective_time("2026-01-01")
+    approve(client, key, effective="2099-01-01")
+    approve(client, key, "M0001", statement="Második")
+    mod, client, key, _ = boot()
+    assert not mod.review.md.read_text() and "Második" not in mod.SYSTEM
+    assert all(r["eligibility"] == "scheduled" for r in client.get("/admin/items", headers=key).json())
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2098, 12, 31, 23, tzinfo=timezone.utc)
+
+    monkeypatch.setattr(review, "datetime", Clock)
+    assert not mod.review.sources
+    mod, _, _, _ = boot()
+    assert set(mod.review.sources) == {"M0001", "M0002"}
+
+
+def test_legacy_cycles_are_excluded(boot):
+    mod, client, key, _ = boot()
+    approve(client, key)
+    approve(client, key, "M0001")
+    with mod.review.db() as db:
+        db.execute("UPDATE items SET supersedes='M0002' WHERE id=1")
+    mod, client, key, _ = boot()
+    assert not mod.review.sources
+    assert [r["eligibility"] for r in client.get("/admin/items", headers=key).json()] == ["blocked"] * 2

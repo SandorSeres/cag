@@ -66,6 +66,8 @@ label.language-switch{display:inline-flex;align-items:center;gap:6px;flex:0 0 au
 <option value="all" data-i18n="admin.filter.all">Összes tétel</option>
 <option value="pending" data-i18n="admin.status.pending">Bírálatra vár</option>
 <option value="waiting" data-i18n="admin.status.waiting">Aktiválásra vár</option>
+<option value="scheduled" data-i18n="admin.status.scheduled">Még nem hatályos</option>
+<option value="blocked" data-i18n="admin.status.blocked">Forrásellenőrzés szükséges</option>
 <option value="active" data-i18n="admin.status.active">Aktív</option>
 <option value="removing" data-i18n="admin.filter.removing">Eltávolításra vár</option>
 <option value="revoked" data-i18n="admin.status.revoked">Visszavont</option>
@@ -79,6 +81,8 @@ const $ = id => document.getElementById(id);
 const labels = {
   pending: 'admin.status.pending',
   waiting: 'admin.status.waiting',
+  scheduled: 'admin.status.scheduled',
+  blocked: 'admin.status.blocked',
   active: 'admin.status.active',
   removing: 'admin.status.removing',
   revoked: 'admin.status.revoked',
@@ -95,7 +99,11 @@ let loaded = false;
 const drafts = new Map();
 
 function state(record) {
-  if (record.status === 'approved') return record.active ? 'active' : 'waiting';
+  if (record.status === 'approved') {
+    if (record.eligibility === 'blocked') return record.active ? 'removing' : 'blocked';
+    if (record.active) return 'active';
+    return record.eligibility === 'scheduled' ? 'scheduled' : 'waiting';
+  }
   return record.active ? 'removing' : record.status;
 }
 
@@ -170,7 +178,11 @@ function render() {
     const card = add($('list'), 'article', '');
     add(card, 'strong', record.label + ' · ' + t(labels[state(record)]));
     add(card, 'section', record.approved || record.original);
-    if (record.status === 'approved' && record.supersedes) {
+    if (record.eligibility === 'blocked') {
+      setTranslatedText(add(card, 'small', ''), 'admin.blockedHint');
+    } else if (record.eligibility === 'scheduled') {
+      setTranslatedText(add(card, 'small', ''), 'admin.scheduledHint');
+    } else if (record.active && record.supersedes) {
       const override = add(card, 'small', '');
       setTranslatedText(override, 'admin.overrideActive', { target: record.supersedes });
     }

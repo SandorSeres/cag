@@ -2,7 +2,7 @@ FROM python:3.12-slim
 WORKDIR /app
 # tiktoken is required for accurate counting (shared-local tokenizer = o200k_base).
 # The BPE file ships in the package, so startup works without network access.
-RUN pip install --no-cache-dir fastapi uvicorn httpx tiktoken
+RUN pip install --no-cache-dir fastapi uvicorn httpx tiktoken tzdata
 COPY app.py review.py .
 COPY static/ ./static/
 # merge writes to the knowledge-all volume, so the process must not be root.

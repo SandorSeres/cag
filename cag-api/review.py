@@ -4,7 +4,8 @@ import re
 import secrets
 import sqlite3
 from contextlib import contextmanager
-from datetime import date, datetime
+from datetime import date, datetime, timezone
+from zoneinfo import ZoneInfo
 from pathlib import Path
 
 from fastapi import Depends, Header, HTTPException, Response
@@ -100,8 +101,67 @@ def parse_snapshot(text):
     return records
 
 
+def document_ids(directory, paths):
+    # The first run uses the original sorted order. Never recycle absent paths.
+    if not directory:
+        return {path: f"D{i:03d}" for i, path in enumerate(paths, 1)}
+    root = Path(directory)
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    conn = sqlite3.connect(root / "knowledge.db", timeout=10)
+    try:
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute("""CREATE TABLE IF NOT EXISTS documents(
+                            id INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE)""")
+            conn.executemany("INSERT OR IGNORE INTO documents(path) VALUES(?)",
+                             ((path,) for path in paths))
+            return {path: f"D{i:03d}" for i, path in conn.execute("SELECT id,path FROM documents")}
+    finally:
+        conn.close()
+
+
+def effective_time(value):
+    dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=ZoneInfo("Europe/Budapest"))
+    return dt.astimezone(timezone.utc)
+
+
+def eligibility(rows, versions, now):
+    """Resolve chains independently of row order. Cycles and dangling links fail closed."""
+    states = {}
+    for start in rows:
+        path = []
+        seen = set()
+        ref = start
+        while ref not in states:
+            if ref in seen or ref not in rows:
+                state = "blocked"
+                break
+            seen.add(ref)
+            path.append(ref)
+            item = rows[ref]
+            target = item["supersedes"] or ""
+            if target.startswith("M"):
+                ref = target
+                continue
+            state = "ready"
+            if target and (not item["target_version"] or versions.get(target) != item["target_version"]):
+                state = "blocked"
+            break
+        else:
+            state = states[ref]
+        for ident in reversed(path):
+            value = rows[ident]["effective_at"]
+            if value and state == "ready" and effective_time(value) > now:
+                state = "scheduled"
+            states[ident] = state
+    return states
+
+
 class Review:
-    def __init__(self, directory):
+    def __init__(self, directory, versions):
+        self.versions = versions
         self.root = Path(directory)
         self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.md = self.root / "approved-knowledge.md"
@@ -125,7 +185,7 @@ class Review:
                     stamp TEXT DEFAULT CURRENT_TIMESTAMP);
             """)
             columns = {row["name"] for row in db.execute("PRAGMA table_info(items)")}
-            for column in ("supersedes", "effective_at"):
+            for column in ("supersedes", "effective_at", "target_version"):
                 if column not in columns:
                     db.execute(f"ALTER TABLE items ADD COLUMN {column} TEXT")
             db.execute("BEGIN IMMEDIATE")
@@ -152,7 +212,23 @@ class Review:
         finally:
             conn.close()
 
+    def states(self, db):
+        rows = {code(r["id"]): r for r in db.execute(
+            "SELECT id, supersedes, target_version, effective_at FROM items WHERE status='approved'")}
+        return eligibility(rows, self.versions, datetime.now(timezone.utc))
+
+    def target_version(self, db, ref):
+        if not ref:
+            return None
+        if ref.startswith("M"):
+            if self.states(db).get(ref) in ("ready", "scheduled"):
+                return None
+        elif ref in self.versions:
+            return self.versions[ref]
+        raise HTTPException(422, "A felülírandó forrás hiányzik vagy nem érvényes.")
+
     def export(self, db):
+        states = self.states(db)
         rows = db.execute("""
             SELECT i.*,
                    (SELECT e.reviewer FROM events e
@@ -165,6 +241,8 @@ class Review:
         """)
         parts = []
         for row in rows:
+            if states[code(row["id"])] != "ready":
+                continue
             metadata = []
             for key, value in (("Approved-By", row["approved_by"]),
                                ("Approved-At", row["approved_at"]),
@@ -199,8 +277,9 @@ class Review:
                                  (s.statement.strip(), s.question, s.answer, s.evidence))
                 supersedes = clean_reference(s.supersedes, row.lastrowid)
                 effective_at = clean_effective_at(s.effective_at)
-                db.execute("UPDATE items SET supersedes=?, effective_at=? WHERE id=?",
-                           (supersedes, effective_at, row.lastrowid))
+                version = self.target_version(db, supersedes)
+                db.execute("UPDATE items SET supersedes=?, effective_at=?, target_version=? WHERE id=?",
+                           (supersedes, effective_at, version, row.lastrowid))
                 return {"id": code(row.lastrowid)}
 
         @app.get("/admin/items", dependencies=private)
@@ -208,7 +287,9 @@ class Review:
             response.headers["Cache-Control"] = "no-store"
             with self.db() as db:
                 db.execute("BEGIN")
-                records = {r["id"]: dict(r, active=code(r["id"]) in self.sources,
+                states = self.states(db)
+                records = {r["id"]: dict(r, eligibility=states.get(code(r["id"])),
+                                         active=code(r["id"]) in self.sources,
                                          label=code(r["id"]), events=[])
                            for r in db.execute("SELECT * FROM items ORDER BY id DESC")}
                 for event in db.execute("SELECT * FROM events ORDER BY rowid"):
@@ -241,6 +322,7 @@ class Review:
             reviewer = clean(decision.reviewer)
             statement = clean(decision.statement) if action == "approve" else None
             with self.db() as db:
+                db.execute("BEGIN IMMEDIATE")
                 current = db.execute("SELECT * FROM items WHERE id=? AND status=?",
                                      (number, before)).fetchone()
                 if current is None:
@@ -250,9 +332,13 @@ class Review:
                                   else clean_reference(decision.supersedes, number))
                     effective_at = (current["effective_at"] if decision.effective_at is None
                                     else clean_effective_at(decision.effective_at))
+                    version = self.target_version(db, supersedes)
+                    if version and current["supersedes"] == supersedes and current["target_version"] != version:
+                        raise HTTPException(409, "A forrás megváltozott vagy a verziója ismeretlen. "
+                                                 "Ellenőrizd a dokumentumot és küldj be új javaslatot.")
                     db.execute("""UPDATE items SET status='approved', approved=?, supersedes=?,
-                                  effective_at=? WHERE id=?""",
-                               (statement, supersedes, effective_at, number))
+                                  effective_at=?, target_version=? WHERE id=?""",
+                               (statement, supersedes, effective_at, version, number))
                 else:
                     db.execute("UPDATE items SET status=? WHERE id=?", (after, number))
                 db.execute("INSERT INTO events(item,action,reviewer) VALUES(?,?,?)",

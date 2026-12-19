@@ -189,8 +189,32 @@ dokumentumban továbbra is megmarad; a prompt szabálya határozza meg az elsőb
 A válasz forráslistájában az ilyen tétel **emberi jóváhagyású felülírásként** látható.
 
 A jóváhagyáskor a **Hatályosság** mezőbe ISO 8601 dátum vagy dátum-idő adható meg.
-Ez a promptban látható `Effective-At` megjegyzés; nem ütemezett automatikus aktiválás.
-A mezők üresen hagyhatók. A tétel nem hivatkozhat önmagára.
+A dátum az adott nap kezdetét jelenti. Időzóna nélkül a rendszer budapesti idővel
+számol, a megadott UTC-eltolást figyelembe veszi. A jövőbeli tétel **Még nem hatályos**
+állapotú. A hatálybalépés után indítsd újra a gatewayt a `docker compose restart cag-api`
+paranccsal. A futó rendszer promptja időközben változatlan marad.
+
+### Tartós hivatkozások és frissítés
+
+A Compose a `review-data` kötet SQLite-adatbázisában tartja nyilván a dokumentumok
+relatív útját és sorszámát. Az első indítás az akkori névsort veszi alapul. Egy új
+fájl vagy másik dokumentum törlése nem számozza át a meglévőket. Az átnevezett fájl
+új azonosítót kap. Mentsd az adatbázist a dokumentumokkal együtt. A `REVIEW_DIR`
+nélküli, bírálat nélküli futtatás továbbra is csak az aktuális névsort használja.
+
+Beküldéskor és jóváhagyáskor a gateway ellenőrzi a dokumentumot, az oldalt vagy
+a jóváhagyott M tételt. A D hivatkozás a teljes betöltött dokumentumszöveg
+SHA-256 lenyomatához kötődik. Ha a szöveg bárhol változik, az érintett felülírás
+és a rá épülő tételek kimaradnak a következő exportból és indításból.
+Ugyanez érvényes hiányzó vagy visszavont célra és körkörös hivatkozásra.
+A jövőbeli tételt felülíró javítás is megvárja az előzmény hatálybalépését.
+
+**Frissítéskor** a régi adatbázis megmarad. A korábbi D felülírásokhoz nincs
+ellenőrizhető verzió, így a rendszer ezeket is elkülöníti. A Tudáskezelés oldalon
+szűrj a **Forrásellenőrzés szükséges** állapotra. Ellenőrizd az aktuális dokumentumot,
+vond vissza a régi javítást, és küldd be újra a helyes hivatkozással. A régi függő
+javaslatokat is újból be kell küldeni, ha ugyanazt a D hivatkozást kívánod megtartani.
+A felülírás nélküli jóváhagyott ismereteket ez nem érinti.
 
 A Markdown-export az alábbi formátumot használja:
 
