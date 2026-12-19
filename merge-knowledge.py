@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Read-only forrasok egyesitese irhato nezett. Futtasa: merge.py <cel> <forras>...
+"""Merge read-only sources into a writable view. Usage: merge.py <dest> <source>...
 
-A cag-api korabban csak egy read-only KNOWLEDGE_DIR-et latott. A PDF-eket egy kulon
-kontener szovegge alakitja, igy most ket kulon read-only konyvtar van: a kezelt
-.md/.txt forras es a konvertalt szoveg. A gateway globjai egy gyokeret varnek, ezert
-ide egy egyesitett keplet nelkuli masolatot keszitunk.
+The cag-api previously saw only one read-only KNOWLEDGE_DIR. PDFs are converted
+by a separate container, so there are now two read-only directories: curated
+.md/.txt sources and converted text. The gateway globs expect one root, so we
+create a merged copy here without modifying the sources.
 """
 import os
 import shutil
@@ -14,8 +14,9 @@ from pathlib import Path
 dest = Path(sys.argv[1])
 sources = [Path(p) for p in sys.argv[2:]]
 
-# Csak szoveget engedunk a tudasmnyagba. A gateway a teljes tartalmat read_file-ol
-# es bemásolja a promptba, ezert egy beszurt bináris (pl. PDF) a valaszba kerulne.
+# Allow only text into the knowledge base. The gateway reads the full content
+# and pastes it into the prompt, so an injected binary (for example, a PDF) would
+# end up in the answer.
 TEXT_SUFFIXES = {".md", ".txt"}
 
 if dest.exists():
@@ -45,5 +46,5 @@ if skipped:
     print(f"merge: kihagyva {len(skipped)} nem szoveg fajl: {', '.join(sorted(skipped))}")
 for rel, origins in sorted(copied.items()):
     if len(origins) > 1:
-        # Ket forras azonos eleresi uton: a tovabbi forrasunk felulirta az elozot
+        # Two sources have the same relative path: a later source overwrote the earlier one.
         print(f"merge: FIGYELEM utkozes: {rel} forrasok: {', '.join(origins)}")

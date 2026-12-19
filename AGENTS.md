@@ -1,6 +1,6 @@
 # Repository Guidelines
 
-CAG is a containerized RAG gateway: a minimal FastAPI service loads a local knowledge tree and
+CAG (Cache Augmented Generation) is a containerized RAG-style gateway: a minimal FastAPI service loads a local knowledge tree and
 answers questions through an **already running** OpenAI-compatible LLM server. CAG does not start
 an inference engine; it only connects to one. PDF sources are converted to text by a one-shot
 container that exits before the gateway starts.

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# CAG leallitasa. A volume-okat meghagyjuk: a knowledge-all jogtulajdonsaga egy
-# feltettol fugg (lasd AGENTS.md "Running as a Non-Root User"), ezert nem toroljuk.
+# Stop CAG. Keep the volumes: knowledge-all ownership depends on setup
+# (see AGENTS.md "Running as a Non-Root User"), so do not delete them.
 set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")"
 

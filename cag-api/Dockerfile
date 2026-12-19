@@ -1,16 +1,16 @@
 FROM python:3.12-slim
 WORKDIR /app
-# A tiktoken a pontos tokenmereshez kell (a shared-local tokenizer = o200k_base). A BPE
-# fajlt a csomag tartalmazza, ezert network nelkul is mukodik indulaskor.
+# tiktoken is required for accurate counting (shared-local tokenizer = o200k_base).
+# The BPE file ships in the package, so startup works without network access.
 RUN pip install --no-cache-dir fastapi uvicorn httpx tiktoken
 COPY app.py review.py .
 COPY static/ ./static/
-# A merge a knowledge-all volume-ba ir, igy a folyamat ne root legyen. A futo
-# felhasznalo UID-jet a compose addigja (user:), az itt megadott 1004 csak fallback.
+# merge writes to the knowledge-all volume, so the process must not be root.
+# Compose sets the runtime user's UID (user:); 1004 here is only a fallback.
 RUN useradd --create-home --uid 1004 caguser
-# A Docker a named volume root konyvtarat a kepc meglevo konyvtarabol masolja ki
-# elso letrehozkor. Ha ezt nem itten hozzuk letre a helyes jogokkal, a volume gyokere
-# always 0755 root marad, es a nem-root merge nem tud belei rni.
+# Docker copies the named volume root from the image directory on first creation.
+# If we do not create it with the correct ownership here, the volume root stays
+# 0755 root and the non-root merge cannot write into it.
 RUN mkdir -p /knowledge-all && chown 1004:1004 /knowledge-all
 RUN mkdir -m 700 /review && chown 1004:1004 /review
 USER caguser

@@ -1,9 +1,9 @@
 #!/bin/bash
-# PDF -> szoveg konvertalaskent indulo egyszori szolgalat.
-# A cag-api a "service_completed_successfully" feltetellel var ra.
-# FIGYELEM: bash kell, a Debian /bin/sh (dash) nem ismeri a `read -d` es a
-# `mapfile` ertelmet, es egy ilyen hiba a konverziot NEM hallgandoan 0 fajllal
-# futja le, a cag-api pedig ures tudassal indul el.
+# One-shot service that converts PDF to text.
+# cag-api waits for the "service_completed_successfully" condition.
+# WARNING: bash is required; Debian /bin/sh (dash) does not understand `read -d`
+# or `mapfile`. Such an error silently runs conversion with zero files, and cag-api
+# then starts with an empty knowledge base.
 set -eu
 
 IN=${PDF_IN:-/pdf-in}
@@ -12,15 +12,15 @@ ARCH=${PDF_ARCHIVE:-/archive}
 
 mkdir -p "$OUT"
 
-# Az archivum is bemenet: a mar atett PDF igy is felderul, ha a konvertalt szoveg
-# el veszett (maskepp a "UJRA..." ag sose futna le, mert a find csak a knowledge/-ot
-# latna, az pedig a konverzio utan ures).
+# The archive is also input: an already moved PDF is rediscovered if its converted
+# text was lost (otherwise the "REDO..." branch would never run, because find only
+# sees knowledge/, which is empty after conversion).
 mapfile -d '' -t ARCH_PDFS < <(find "$ARCH" -type f -iname '*.pdf' -print0 2>/dev/null | LC_ALL=C sort -z)
 
-# A fajlnevek szokozt es mas egyeb karaktereket is tartalmazhatnak ("The Day Apple
-# Turned..."), ezert a lista NULL karakterrel valasztott: a sor alapu valogatas ilyen
-# neveket fel darabolna, es a konvercio osszetorve, felrevezeto hibaüzenetekkel futna.
-# (Az indexelt forras es az archivum kulon listaja a fajlnevek tab-karakteret is birja.)
+# Filenames can contain spaces and other characters ("The Day Apple Turned..."),
+# so the list is NUL-delimited: line-based iteration would split such names and
+# run conversion with broken, misleading error messages.
+# (The indexed source and archive each have separate lists that can contain tabs.)
 mapfile -d '' -t IN_PDFS < <(find "$IN" -type f -iname '*.pdf' -print0 | LC_ALL=C sort -z)
 PDFS=("${IN_PDFS[@]}" "${ARCH_PDFS[@]}")
 
@@ -37,12 +37,12 @@ for pdf in "${PDFS[@]}"; do
     dst="$OUT/${rel%.*}.txt"
     archived="$ARCH/${rel}"
 
-    # Az mv a forrast az archivumba teszi, ezert az archivum a forras: a checkpoint
-    # az idobeleg. Az mv megtartja a forras mtime-jat, igy az archivum SOHA nem lehet
-    # ujabb a konverzialanál (a korábbi cp -u-ás változat éppen ezen bukott el, mert a
-    # cp a másolatnak frissebb időt adott).
-    # Az archivumban levo, de a konvertaltfa el veszett PDF-et is elofazuk: az
-    # archivum a forras, igy nem kell hozzanyulni a knowledge/-hoz.
+    # mv moves the source into the archive, so the archive is the source: the
+    # checkpoint is timestamp-based. mv preserves the source mtime, so the archive
+    # can NEVER be newer than the conversion (the previous cp -u version failed
+    # because cp gave the copy a newer timestamp).
+    # We also rediscover PDFs in the archive whose converted text was lost: the
+    # archive is the source, so knowledge/ does not need to be touched.
     if [ -f "$archived" ]; then
         if [ -f "$dst" ] && [ "$(stat -c %Y "$dst")" -ge "$(stat -c %Y "$archived")" ] \
                 && grep -q '^\[P[0-9]' "$dst"; then
@@ -57,19 +57,19 @@ for pdf in "${PDFS[@]}"; do
         echo "HIBA $rel: nem hozhato letre a celkonyvtar (UID problema? lasd AGENTS.md)" >&2
         exit 1
     fi
-    # -layout: az oszlop- es tabelazatelrendezest megtartja. A hibat ne nyeljuk el:
-    # a 2>/dev/null a jogosadatlan irast "szkennelt kep"-kent kozolte volna.
+    # -layout preserves column and table layout. Do not suppress errors:
+    # 2>/dev/null previously reported a permission failure as "scanned image".
     if python3 /usr/local/bin/convert_pdf.py "$pdf" "$dst" "$rel"; then
         if [ -s "$dst" ]; then
             count=$((count + 1))
-            # Az archívumba áttesszük (mv, nem cp), hogy a PDF ne maradjon
-            # kétszer a lemezen. Csak a成功的 konverzió után: a sikertelen
-            # PDF a knowledge/-ban marad, hogy a hiba javítás után újra mehessen.
+            # Move it into the archive (mv, not cp), so the PDF is not stored twice.
+            # Only after successful conversion: a failed PDF stays in knowledge/
+            # so it can be retried after the error is fixed.
             mkdir -p "$(dirname "$archived")"
             [ "$pdf" = "$archived" ] || mv "$pdf" "$archived"
             echo "OK   $rel -> ${rel%.*}.txt (archiválva: ${rel})"
         else
-            # Konvertalhato volt, de nincs szovege: ures vagy csupan kep a PDF.
+            # Conversion was possible, but there is no text: the PDF is empty or image-only.
             fail=$((fail + 1))
             rm -f "$dst"
             echo "SKIP $rel (üres szöveg: szkennelt vagy csak kepet tartalmazo PDF, ahhoz OCR kell)" >&2
@@ -81,10 +81,11 @@ for pdf in "${PDFS[@]}"; do
     fi
 done
 
-# A konvertalt szoveg a txt-out-ba kerul, az eredeti PDF az archive-ba (mv), igy a
-# cag-api soha nem lat binarist, es minden PDF egyszer van a lemezen.
+# Converted text goes to txt-out, the original PDF goes to the archive (mv), so
+# cag-api never sees a binary and each PDF exists only once on disk.
 
 echo "pdf-prep: kesz ($count konvertalva, $skipped kihagyva, $fail hibas)"
-# Ha van PDF de egyik sem konvertalhato, az hiba: igy a cag-api nem indul ures tudassal.
+# If PDFs exist but none can be converted, that is an error: cag-api must not start
+# with an empty knowledge base.
 [ "$fail" -gt 0 ] && [ "$count" -eq 0 ] && exit 1
 exit 0

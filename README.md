@@ -1,4 +1,4 @@
-# CAG — Context Augmented Generation
+# CAG — Cache Augmented Generation
 
 Kontextus-alapú kérdező: a `knowledge/` mappába dobott anyagok alapján válaszol, a **már futó**
 `shared-local` modellt használva. Nem indít inference engine-t, és nem is tart modellt.
@@ -6,9 +6,9 @@ Kontextus-alapú kérdező: a `knowledge/` mappába dobott anyagok alapján vál
 ## Gyors kezdés
 
 ```bash
-./start.sh      # LLM-ellenőrzés → PDF-konverzió → gateway, majd a corpus mérete
-./stop.sh       # leállítás (a volume megmarad)
-./logs.sh       # naplók; ./logs.sh --no-follow egy pillanatképet ad
+./start.sh      # LLM check → PDF conversion → gateway, then corpus size
+./stop.sh       # stop (the volume is preserved)
+./logs.sh       # logs; ./logs.sh --no-follow gives a snapshot
 ```
 
 A `shared-local` szervernek élnie kell a `:8013`-on, különben a `start.sh` elindulás nélkül

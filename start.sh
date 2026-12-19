@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# CAG inditasa: a HAX futo LLM-t ellenorzi, konvertalja a PDF-eket, majd elinditja
-# a gatewayt. Ha a shared-local nem elerheto, ki sem indul a CAG.
+# Start CAG: check the running LLM, convert PDFs, then start the gateway.
+# If shared-local is unavailable, CAG does not start.
 set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")"
 
@@ -17,7 +17,7 @@ fi
 echo "   rendben"
 
 echo "=> epites es inditas (pdf-prep -> cag-api)"
-# A build kimenete maszkolna a rovid statuszt, ezert csak hibanal lattatszunk tobbet.
+# Build output would hide the short status, so show more only on errors.
 docker compose up -d --build --quiet-pull > /dev/null
 docker compose ps --format '   {{.Service}}\t{{.Status}}'
 
@@ -27,13 +27,13 @@ for _ in $(seq 1 60); do
         echo "   felkelt"
         curl -s "http://localhost:$CAG_PORT/knowledge" | python3 -m json.tool
         echo
-        # Meret -> valaszido es hard korlat. A shared-localon a prefix feldolgozas
-        # ~1800 tok/s (AGENTS.md), igy a corpus merete nem ablakkerdes, ido kerdes.
+        # Size -> response time and hard limit. On shared-local, prefix processing
+        # is ~1800 tok/s (AGENTS.md), so corpus size is a time issue, not a window issue.
         curl -s "http://localhost:$CAG_PORT/knowledge" > /tmp/cag-knowledge.json
         python3 - /tmp/cag-knowledge.json <<'PY'
 import json, sys
-# A JSON-t argumentumkent kapjuk: ha a pipe-bol olvasnanank, a heredoc elnyele a
-# python stdinjet, es a becsles sose futna le.
+# Pass JSON as an argument: reading from a pipe would make the heredoc consume
+# Python stdin, and the estimate would never run.
 k = json.load(open(sys.argv[1]))
 print(f"Valart valaszido: ~{k['estimated_prompt_seconds']} mp (hidegen, a prefix cache "
       f"melegenten 2-3 mp).")

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Naperok. Kapcsolit nelo: ./logs.sh            mindket szolgaltatas, kovetessel
-#                 ./logs.sh cag-api            csak a gateway
-#                 ./logs.sh pdf-prep -n 50     csak a PDF elokeszito, 50 sor
-#                 ./logs.sh --no-follow        kilistazza, nem koveti
+# Logs. Without arguments: ./logs.sh            both services, following
+#                 ./logs.sh cag-api            gateway only
+#                 ./logs.sh pdf-prep -n 50     PDF prep only, 50 lines
+#                 ./logs.sh --no-follow        list without following
 set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")"
 

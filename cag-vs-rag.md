@@ -1,6 +1,6 @@
 # Mikor jobb a CAG, mint a RAG?
 
-Egy helyi RAG helyett Context Augmented Generation-t futtatunk: a teljes tudásanyag
+Egy helyi RAG helyett Cache Augmented Generation-t futtatunk: a teljes tudásanyag
 egyszer betöltődik a rendszer promptba, és a modell minden kérdésre a **teljes** anyagra
 válaszol. Nincs vektor-DB, nincs embedding, nincs recall hiba.
 

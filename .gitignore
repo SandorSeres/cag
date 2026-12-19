@@ -1,15 +1,15 @@
-# Tudásanyag: mindenki a saját fájljaival dolgozik, ezért a gyujtemeny nem a repo
-# része. A tartalom a helyi gepeken van, ide nem toljuk fel (lasd AGENTS.md).
-# A knowledge/ a konvertalatlan PDF-eket is tartalmazza: az mv utan az archivumba
-# kerulnek, ezert a ket konyvtar egyutt a teljes tudanyag.
+# Knowledge is local to each contributor, so the corpus is not part of the repo.
+# Content stays on local machines and is not pushed (see AGENTS.md).
+# knowledge/ also contains unconverted PDFs: mv moves them to the archive after
+# conversion, so the two directories together hold the complete knowledge base.
 knowledge/
 
-# Előállított fájlok: a pdf-prep írja, mindig újragenerálható a knowledge/ -ból.
+# Generated files: pdf-prep writes them and they can always be regenerated from knowledge/.
 knowledge-txt/
 knowledge-all/
 pdf-archive/
 
-# A korábbi vLLM-os verzióból maradt modelltároló, CAG már nem használja.
+# Model cache left over from the previous vLLM version; CAG no longer uses it.
 hf-cache/
 
 __pycache__/

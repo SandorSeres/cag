@@ -17,21 +17,22 @@ CAG_CONCURRENCY = int(os.environ.get("CAG_CONCURRENCY", "1"))
 if CAG_CONCURRENCY < 1:
     raise ValueError("CAG_CONCURRENCY must be at least 1")
 
-# A mergerol: a cag-api Dockerfile-ja csak az app.py-t masolja be, ezert a merge.py
-# kulon read-only mounton jon (a compose a repo gyokeret /merge-re). Ha lemaradna,
-# a gateway egy forrassal is elindul, csak kevesebb tudassal.
+# The cag-api Dockerfile copies only app.py, so merge.py arrives through a
+# separate read-only mount (Compose mounts the repo root at /merge). If it is
+# missing, the gateway can still start, but with less knowledge.
 MERGE = os.environ.get("MERGE_SCRIPT", "/merge/merge-knowledge.py")
 MERGE_SOURCES = [s for s in os.environ.get("MERGE_SOURCES", "").split(":") if s]
 
-# Corpus meretenek felso korlata. A teljes tudasmnyag minden keresnel a prompt eleje
-# megy, igy a meret nem a modell context ablakat, hanem a keres valasz
-# idejet: egy slotos szerveren a prompt feldolgozasa sorban all.
-# Merve a shared-localon: 39k token ~20s, 78k ~38s, 157k ~80s.
+# Soft corpus size limit. The whole knowledge base goes at the start of every
+# prompt, so size affects response time rather than the model context window:
+# on a single-slot server, prompt processing is serialized.
+# Measured on shared-local: 39k tokens ~20s, 78k ~38s, 157k ~80s.
 CONFIGURED_KNOWLEDGE_MAX_TOKENS = int(
     os.environ.get("KNOWLEDGE_MAX_TOKENS", "0") or 0)
 
-# A shared-local tokenizeret a tiktoken o200k_base 1.00x-ra adja (merve: 36987 szerver
-# vs 36824 tiktoken a teljes corpuson). A cl100k 1.19x, a gpt2 1.52x — azok nem kellenek.
+# shared-local's tokenizer matches tiktoken o200k_base at 1.00x (measured: 36987
+# server tokens vs 36824 tiktoken tokens for the full corpus). cl100k is 1.19x
+# and gpt2 is 1.52x, so neither is suitable.
 _ENC = tiktoken.get_encoding("o200k_base")
 
 if MERGE_SOURCES and os.path.exists(MERGE):
@@ -99,15 +100,15 @@ def answer_with_sources(answer):
 
 
 def est_tokens(text):
-    """Valodi tokenmeres a shared-local tokenizerenek megfelelo kodollessel.
+    """Measure tokens with the encoding used by the shared-local tokenizer.
 
-    A regibb 2.26 karakter/token becsles a PDF szovegen 2.4x-syre tulbecsult, a
-    teljes corpuson 1.52x-syre: a korlat tul koran szolalt volna. A kodoles a
-    special tokenek nelkuli szovegre szolgal; a chatml wrapper (im_start/im_end)
-    kulon jonnek, azokat a + overhead fedi lent."""
+    The old 2.26 chars/token estimate was 2.4x too high on PDF text and 1.52x
+    too high on the full corpus, causing the limit to fire too early. Encoding
+    excludes special tokens; the ChatML wrapper (im_start/im_end) is separate,
+    and the + overhead below accounts for it."""
     return len(_ENC.encode(text, disallowed_special=()))
 
-# A prefix mindig bájra azonos legyen, különben nincs cache találat
+# The prefix must remain byte-identical or the cache will not hit.
 knowledge_prompt, SOURCE_INDEX = load_knowledge(with_sources=True)
 SYSTEM = (
     "A válasz nyelve a felhasználó kérdésének nyelve legyen, hacsak kifejezetten más nyelvet nem kér. "
@@ -132,38 +133,39 @@ if review and review.snapshot and os.getenv("LOAD_APPROVED", "1") != "0":
 elif review:
     review.sources.clear()
 
-# A wrapper: minden uzenet im_start/im_end keretben jon (merve: ~5 token/uizenet),
-# ez a szoveg kodolesen kivul esik, mert a tiktoken a special tokeneket nem ismeri fol.
+# The wrapper puts every message in im_start/im_end frames (measured: ~5
+# tokens/message); this text is outside tokenization because tiktoken does not
+# know the special tokens.
 CHATML_OVERHEAD_TOKENS = 20
 
-# Merett prefix feldolgozas egy slotos shared-localon, hidegen: ~1800 tok/s
-# (30k ~15s, 60k ~33s, 109k ~60s). A CAG elonye, hogy ez a cache talalattal
-# ~2-3s-re omlik ossze; ez az ertek a legrosszabb esetet becsli.
+# Measured cold prefix processing on a single-slot shared-local: ~1800 tok/s
+# (30k ~15s, 60k ~33s, 109k ~60s). CAG's cache hit reduces this to ~2-3s;
+# this value estimates the worst case.
 PREFILL_TOK_S = 1800
 
-# A shared-local a gondolatmenetet is a max_tokens keretebol fizeti: a szerver a
-# thinking budget-t automatikusan a keret ~45%-ara allitja ("output cap 512 (answer-room
-# auto)"), igy 512 tokennel a valasz ~250 tokennyi, es a valasz csendben felmarodik
-# (finish_reason: length). Ket kulon koltsegkeret kell nekik.
+# shared-local pays for reasoning from the same max_tokens budget: the server
+# automatically sets the thinking budget to ~45% of the budget ("output cap 512
+# (answer-room auto)"), so 512 tokens leaves ~250 for the answer and the answer
+# silently truncates (finish_reason: length). They need separate budgets.
 MAX_TOKENS = int(os.environ.get("CAG_MAX_TOKENS", "4096"))
 REASONING_EFFORT = os.environ.get("CAG_REASONING_EFFORT", "").strip()
 
-# A szerver hard korlatja (merve): prompt + max_tokens <= a modell ablaga, a szover
-# soha nem torol ("requests are never truncated"). Ezt a CAG_MAX_TOKENS is befolyasolja,
-# ezert a KNOWLEDGE_MAX_TOKENS-tol fuggetlenul is túlléphetjük: nagy valaszpotittal egy
-# maricás corpus is 400-at kap. Az ablakot a szervertol kerdezzuk el, hogy a CAG ne egy
-# kulon beallitott ertekrol beszeljen.
+# Measured server hard limit: prompt + max_tokens <= model window; requests are
+# never truncated. CAG_MAX_TOKENS also affects this, so the limit can be exceeded
+# independently of KNOWLEDGE_MAX_TOKENS: a large answer budget can make even a
+# large corpus receive a 400. Ask the server for the window rather than using a
+# separately configured value.
 MODEL_CONTEXT = int(os.environ.get("LLM_CONTEXT_TOKENS", "0"))
 if not MODEL_CONTEXT:
     try:
-        # Az /health az alap URL-en van, nem a /v1 alatt: a LLM_URL vegere rakva 404 come.
+        # /health is on the base URL, not under /v1: appending to LLM_URL gives 404.
         base = LLM[: -len("/v1")] if LLM.endswith("/v1") else LLM
         MODEL_CONTEXT = int(httpx.get(f"{base}/health", timeout=10).json().get("max_context") or 0)
     except Exception:
         MODEL_CONTEXT = 0
 if not MODEL_CONTEXT:
     try:
-        # A vLLM /health valasza sokszor ures; a models endpoint adja a valos ablakot.
+        # vLLM /health responses are often empty; the models endpoint provides the real window.
         models = httpx.get(f"{LLM}/models", timeout=10).json().get("data", [])
         model_id = os.environ.get("LLM_MODEL", "shared-local")
         model = next((item for item in models if item.get("id") == model_id), {})
@@ -174,9 +176,9 @@ CONTEXT_LIMIT = max(0, MODEL_CONTEXT - MAX_TOKENS) if MODEL_CONTEXT else 0
 KNOWLEDGE_TOKENS = est_tokens(SYSTEM) + CHATML_OVERHEAD_TOKENS
 CONTEXT_OVERFLOW = (KNOWLEDGE_TOKENS - CONTEXT_LIMIT) if MODEL_CONTEXT else 0
 
-# A puha korlat alapertelmezetten a hard ablak 75%-a. A beallitott ertek
-# optionalis felso hatar; ha nincs megadva, a hard ablakot a szerver adja;
-# a 90%-os küszöb felett a gateway nem indul el.
+# The soft limit defaults to 75% of the hard window. An explicit value is an
+# optional upper cap; if unset, the server provides the hard window. Above the
+# 90% threshold, the gateway refuses to start.
 if CONTEXT_LIMIT:
     dynamic_soft_limit = int(CONTEXT_LIMIT * 0.75)
     KNOWLEDGE_MAX_TOKENS = (min(CONFIGURED_KNOWLEDGE_MAX_TOKENS, dynamic_soft_limit)
@@ -254,8 +256,8 @@ def request_body(q: str, max_tokens=None, stream=False):
         "messages": [{"role": "system", "content": SYSTEM},
                      {"role": "user", "content": q}],
         "max_tokens": max_tokens or MAX_TOKENS, "temperature": 0.2}
-    # A "none" a kliens oldali kikapcsolast jelenti; minden mas erteket
-    # valtozatlanul atadunk a szervernek, mert az elfogadott ertekek modellfuggoek.
+    # "none" disables the field client-side; every other value is passed through
+    # unchanged because accepted values are model-dependent.
     if REASONING_EFFORT and REASONING_EFFORT.lower() != "none":
         body["reasoning_effort"] = REASONING_EFFORT
     if stream:
@@ -271,18 +273,19 @@ async def ask(q: str, max_tokens=None):
 
 @app.on_event("startup")
 async def warmup():
-    # max_tokens=1: a szerver a thinking budget-t ekkor ~0-ra allitja, igy a warmup
-    # is egy valodi, teljes promptu keres marad, es a prefix cache is betelik.
+    # max_tokens=1: the server sets the thinking budget to ~0, so warmup remains
+    # a real request with the full prompt and fills the prefix cache.
     await ask("Szia", max_tokens=1)
 
 @app.post("/ask/stream")
 async def ask_stream(q: Q):
-    """NDJSON: soronkent egy JSON objektum.
+    """NDJSON: one JSON object per line.
 
-    Nem SSE: a szerver a `data:` sorok koze `: keep-alive` kommenteket szur, amiket a
-    kliensnek kellene szurnie, es az EventSource csak GET-et tudna. Az NDJSON sorait igy
-    is atvisszuk a UI-nak, de a bonyolultabb reszt itt, a gatewayben kezeljuk.
-    A reasoning/reasoning_content kulon thinking, a content pedig token NDJSON esemenykent megy at.
+    Not SSE: the server inserts `: keep-alive` comments between `data:` lines,
+    which the client would have to filter, and EventSource only supports GET.
+    We forward the NDJSON lines to the UI, but handle the more complex parts
+    here in the gateway. reasoning/reasoning_content becomes a separate thinking
+    event, while content becomes a token NDJSON event.
     """
     async def events():
         answer_parts = []
@@ -297,7 +300,7 @@ async def ask_stream(q: Q):
             finish = None
             async for line in r.aiter_lines():
                 if not line.startswith("data:"):
-                    continue            # a `: keep-alive` kommentek es az ures sorok
+                    continue            # `: keep-alive` comments and empty lines
                 payload = line[len("data:"):].strip()
                 if payload == "[DONE]":
                     break
@@ -339,11 +342,11 @@ async def ask_endpoint(q: Q):
     d = await ask(q.question)
     choice = d["choices"][0]
     answer, sources = answer_with_sources(choice["message"]["content"])
-    # A length jelzi, hogy a valasz felmarodott: enelkul a felhasznalat csonka szoveget
-    # kap, ami ep valasznek tunik.
+    # length indicates that the answer was truncated: without it, the user gets
+    # incomplete text that looks like a complete answer.
     return {"answer": answer,
             "sources": sources,
             "finish_reason": choice.get("finish_reason"),
             "usage": d["usage"],
-            # A korlatok minden valaszban jelen vannak, ne csak a GET-en.
+            # Include limits in every response, not only on GET.
             "knowledge": knowledge_payload()}
