@@ -35,6 +35,8 @@ services:
       - LLM_URL=http://host.docker.internal:8013/v1
       - LLM_MODEL=shared-local
       # a .md/.txt forrás és a PDF-ekből konvertált szöveg is innen olvasható
+      - REVIEW_DIR=/review
+      - LOAD_APPROVED=${LOAD_APPROVED:-1}
       - KNOWLEDGE_DIR=/knowledge-all
       # a merge forrasai sorrendben: a kezelt szoveg elore, ra a konvertalt PDF
       - MERGE_SOURCES=/knowledge-src:/knowledge-txt
@@ -55,11 +57,13 @@ services:
       # igy a merge bele tud irni. Host bind itt nem hasznalhato: a Docker a hianyzo
       # bind celkonyvtarat rootkent hozza letre, igy a nem-root folyamat sohase irhatja.
       - knowledge-all:/knowledge-all
+      - review-data:/review
     ports:
       # A 8080-at az open-webui foglalja, ezért a host oldal alapból 8091
-      - "${CAG_PORT:-8091}:8080"
+      - "${CAG_BIND:-127.0.0.1}:${CAG_PORT:-8091}:8080"
     extra_hosts:
       - "host.docker.internal:host-gateway"
 
 volumes:
   knowledge-all:
+  review-data:

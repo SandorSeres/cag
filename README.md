@@ -137,3 +137,55 @@ knowledge/  ──pdf-prep──▶  knowledge-txt/ + pdf-archive/
 ```
 
 A `cag-api` csak azután indul, hogy a `pdf-prep` sikeresen leállt. Bővebben: `AGENTS.md`.
+
+## Ellenőrzött tudás kipróbálása
+
+A Compose indításakor létrejön a tartós `review-data` kötet. Az API a gazdagépen
+alapból csak a 127.0.0.1 címen érhető el. A Caddy továbbra is közvetlenül a Docker-hálózaton
+éri el. A korábbi közvetlen LAN-eléréshez a `CAG_BIND` állítható, de a kérdezés és
+a javaslatküldés önmagában nincs hitelesítéshez kötve. Használd a Secure Login átjárót.
+
+1. Indítsd el a rendszert a `./start.sh` paranccsal. A kulcsot csak a bíráló olvassa ki.
+   ```bash
+   docker compose exec -T cag-api cat /review/admin.key
+   ```
+2. Kérdezd meg, mi a tesztprojekt jelmondata. A válasz alatt válaszd a **Javítás vagy új ismeret**
+   gombot. Példaállítás egy próbaadatbázishoz: „A Kékfenyő tesztprojekt jelmondata Zöld hold.”
+   A kérdés és a válasz is bekerül az adatbázisba, csak beküldéskor. A bíráló ezeket
+   a beküldőtől kapott, ellenőrizendő szövegként kezelje.
+3. A **Tudáskezelés** oldalon (`/admin/knowledge`) írd be a kulcsot és a nevedet.
+   Töltsd be a listát, nyisd meg a beküldés részleteit, ellenőrizd a forrást.
+   Szerkeszd az állítást és hagyd jóvá vagy utasítsd el. A bíráló neve önbevallás,
+   a közös kulcs nem igazolja az egyéni személyazonosságot. Csak közös használatra
+   alkalmas, ellenőrzött tényt fogadj el. A jóváhagyott szöveg a rendszerüzenet része lesz.
+4. Az **Aktiválásra vár** állapotú tétel már benne van az exportban.
+   Ellenőrzés és aktiválás a következő parancsokkal:
+   ```bash
+   docker compose exec -T cag-api cat /review/approved-knowledge.md
+   docker compose restart cag-api
+   curl -fsS http://127.0.0.1:8091/knowledge
+   ```
+   A curl parancsot az előmelegítés után futtasd. Az `active_approved` mutatja az aktív
+   tételek számát. Az újraindítás rövid leállást okoz. Egy már futó, változatlan
+   konténernél a sima `docker compose up` nem feltétlenül indítja újra a folyamatot.
+5. Kérdezz újra, és ellenőrizd a tételazonosítót (például `[M0001]`) a forráslistában.
+   A gateway a hivatkozás létezését ellenőrzi. A szöveges állítás helyességét a bíráló ellenőrzi.
+   Vond vissza a teszttételt és indítsd újra a gatewayt. Addig az előző állítás még aktív.
+
+### Üzemeltetés
+
+- A forrás a `/review/knowledge.db` SQLite-adatbázis. A döntések UTC-idővel naplózódnak.
+  A jóváhagyás és a visszavonás atomi fájlcserével frissíti a Markdown-exportot.
+  Induláskor a gateway ismét előállítja és beolvassa a fájlt. Kézi módosításai elvesznek.
+  A név, az indoklás és az előzmény kimarad a promptból. A tételek az eredeti dokumentumok
+  után kerülnek be, ezért az export nem változtatja meg a D-azonosítókat.
+- Egyetlen gateway-folyamatot használj. A felülvizsgálat nem hívja a modellt.
+  Ha az új tételekkel túl nagy lenne a prompt, indítsd `LOAD_APPROVED=0 ./start.sh`
+  paranccsal, vond vissza a problémás tételeket, majd futtasd újra a `./start.sh`-t.
+- A kötet érzékeny adatokat és az adminisztrátori kulcsot is tartalmazza. Készíts mentést,
+  ne használd a `docker compose down -v` parancsot. Kulcscseréhez leállított gateway mellett
+  töröld csak az admin.key fájlt a kötetből, újraindításkor új kulcs jön létre.
+- Docker nélküli futtatáskor adj meg külön, privát `REVIEW_DIR` könyvtárat a repón és
+  a korpuszon kívül. Ha nincs megadva, a jóváhagyási funkció ki van kapcsolva.
+- Tesztek a repó gyökeréből, a gateway függőségei és pytest telepítése után:
+  `python -m pytest -q cag-api/tests/test_review.py`. A modellhívások szimuláltak.

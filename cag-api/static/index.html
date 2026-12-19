@@ -33,11 +33,19 @@
   button { background:#3b6ea5; color:#fff; border:0; border-radius:8px; padding:0 20px;
            font:inherit; cursor:pointer; }
   button:disabled { opacity:.5; cursor:default; }
+  a, .suggest { color:#9dcaff; }
+  .suggest { background:none; padding:6px 0; font-size:14px; }
+  dialog { width:min(94vw,520px); background:var(--bot); color:inherit; border:1px solid #536478; border-radius:14px; }
+  dialog::backdrop { background:#0009; }
+  dialog textarea, dialog input { width:100%; margin:6px 0 14px; color:inherit; background:var(--bg); font:inherit; padding:10px; border:1px solid #536478; border-radius:6px; }
+  dialog button { padding:9px 14px; }
+  input { min-width:0; }
 </style>
 </head>
 <body>
 <div id="wrap">
   <header>
+    <a hidden style="float:right" id="admin" href="/admin/knowledge">Tudáskezelés</a>
     <h1>CAG</h1>
     <div id="status">betöltés…</div>
   </header>
@@ -49,7 +57,45 @@
     <button id="send" type="submit">Küldés</button>
   </div>
 </form>
+<dialog id="proposal">
+  <h1>Javítás vagy új ismeret</h1>
+  <p>A bíráló a kérdést és a választ is látja. Csak a jóváhagyott állítás kerül a közös tudásanyagba, a következő indításkor.</p>
+  <label>Önállóan érthető állítás<textarea id="fact" rows="4" maxlength="2000"></textarea></label>
+  <label>Forrás vagy indoklás (opcionális)<input id="evidence" maxlength="500"></label>
+  <p role="alert" id="problem"></p>
+  <button id="submitFact">Beküldés</button>
+  <button class="suggest" onclick="this.closest('dialog').close()">Mégse</button>
+</dialog>
 <script>
+const adminLink = document.querySelector('#admin');
+function suggest(answer, question, answerText) {
+  if (adminLink.hidden) return;
+  const btn = document.createElement('button');
+  btn.className = 'suggest';
+  btn.textContent = 'Javítás vagy új ismeret';
+  answer.append(btn);
+  btn.onclick = () => {
+    const dialog = document.querySelector('#proposal');
+    const fact = dialog.querySelector('#fact'), evidence = dialog.querySelector('#evidence');
+    const error = dialog.querySelector('#problem'), submit = dialog.querySelector('#submitFact');
+    fact.value = evidence.value = error.textContent = '';
+    dialog.showModal();
+    submit.onclick = async () => {
+      if (!fact.value.trim()) { error.textContent = 'Írd be az állítást.'; return; }
+      submit.disabled = true;
+      try {
+        const res = await fetch('/suggestions', {method:'POST', headers:{'Content-Type':'application/json'},
+          body:JSON.stringify({statement:fact.value, evidence:evidence.value, question, answer:answerText})});
+        if (!res.ok) throw Error('Sikertelen beküldés. Ellenőrizd a szövegek hosszát. HTTP ' + res.status);
+        const item = await res.json();
+        note(answer, item.id + ' · Bírálatra beküldve');
+        dialog.close();
+      } catch (e) { error.textContent = e.message; }
+      finally { submit.disabled = false; }
+    };
+  };
+}
+
 const log = document.getElementById('log');
 const statusEl = document.getElementById('status');
 const input = document.getElementById('q');
@@ -61,6 +107,7 @@ const send = document.getElementById('send');
 async function refreshStatus() {
   try {
     const k = await (await fetch('/knowledge')).json();
+    adminLink.hidden = !k.review_enabled;
     const contextInfo = k.model_context && k.context_limit
       ? ` · modell ablak: ${k.model_context} token · hard korlát: ${k.context_limit} token`
       : '';
@@ -210,6 +257,7 @@ document.getElementById('f').addEventListener('submit', async (ev) => {
         if (ev2.usage) usage = ev2.usage;
         if (ev2.done) {
           showSources(answer, ev2.sources);
+          suggest(answer, question, answerText.textContent);
           clearInterval(timer);
           summary.textContent = thinkingChars
             ? `Gondolkodás (${thinkingChars} karakter)` : 'Gondolkodás';

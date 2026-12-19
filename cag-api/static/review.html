@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="hu">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tudáskezelés · CAG</title>
+<style>
+*{box-sizing:border-box}
+body{background:#111418;color:#e8eaed;font:16px/1.5 system-ui;margin:0 auto;padding:24px 16px;max-width:860px}
+a,summary{color:#9dcaff}
+h1{font-size:26px;margin:12px 0 0}
+p,small{color:#bcc6d4}
+article,form{background:#1b212a;border:1px solid #344050;border-radius:12px;padding:18px;margin:14px 0}
+form,nav{display:flex;flex-wrap:wrap;gap:12px;align-items:end}
+label{flex:1;min-width:170px}
+input,textarea,button,select{background:#121820;font:inherit;color:inherit;padding:9px 12px;border:1px solid #506079;border-radius:8px}
+input,textarea{width:100%;display:block;margin:6px 0}
+button,summary,select{cursor:pointer}
+button{margin:6px 8px 6px 0}
+.primary{background:#296449;border-color:#488f71}
+.danger,#error{color:#ffb5a7}
+strong{color:#9dd6f8}
+section{white-space:pre-wrap;overflow-wrap:anywhere;margin:12px 0}
+details{margin:12px 0}
+</style>
+<a href="/">← Vissza a kérdésekhez</a>
+<h1>Tudáskezelés</h1>
+<p>Az elfogadott állításokat a következő indításkor tölti be a CAG. A visszavonás is akkor lép életbe.</p>
+<form id="access">
+<label>Adminisztrátori kulcs<input type="password" id="key" autocomplete="off" required></label>
+<label>Bíráló neve<input id="reviewer" maxlength="80" placeholder="Döntéshez szükséges"></label>
+<button class="primary">Lista betöltése</button>
+</form>
+<p id="error" role="alert"></p>
+<div id="panel" hidden>
+<nav><select id="filter" aria-label="Állapot">
+<option value="all">Összes tétel</option>
+<option value="pending">Bírálatra vár</option>
+<option value="waiting">Aktiválásra vár</option>
+<option value="active">Aktív</option>
+<option value="removing">Eltávolításra vár</option>
+<option value="revoked">Visszavont</option>
+<option value="rejected">Elutasított</option>
+</select><span id="counts"></span></nav>
+<div id="list"></div>
+</div>
+<script>
+const $ = id => document.getElementById(id);
+const labels = {pending:'Bírálatra vár',waiting:'Aktiválásra vár',active:'Aktív',
+  removing:'Eltávolításra vár · még aktív',revoked:'Visszavont',rejected:'Elutasított'};
+const actions = {approve:'Jóváhagyás',reject:'Elutasítás',revoke:'Visszavonás'};
+let rows = [];
+function state(r) {
+  if (r.status === 'approved') return r.active ? 'active' : 'waiting';
+  return r.active ? 'removing' : r.status;
+}
+async function request(path, data) {
+  const res = await fetch('/admin/items'+path, {method:data?'POST':'GET',
+    headers:{'X-Review-Key':$('key').value.trim(),'Content-Type':'application/json'},
+    body:JSON.stringify(data),cache:'no-store'});
+  if (!res.ok) {
+    const detail = (await res.json().catch(()=>({}))).detail;
+    throw Error(typeof detail==='string'?detail:'Hiba a művelet során. HTTP '+res.status);
+  }
+  return res.json();
+}
+function showError(e) {
+  $('error').textContent = e.message;
+  $('error').scrollIntoView({block:'center'});
+}
+async function refresh() {
+  $('error').textContent = '';
+  $('panel').hidden = true;
+  rows = await request('');
+  render();
+  $('panel').hidden = false;
+}
+function add(parent, tag, text) {
+  const el = document.createElement(tag);
+  el.textContent = text;
+  parent.append(el);
+  return el;
+}
+function render() {
+  $('list').replaceChildren();
+  const shown = rows.filter(r=>$('filter').value==='all'||state(r)===$('filter').value);
+  $('counts').textContent = shown.length+' / '+rows.length+' tétel · '+rows.filter(r=>r.active).length+' aktív';
+  if (!shown.length) add($('list'),'p','Nincs ilyen tétel.');
+  for (const r of shown) {
+    const card = add($('list'),'article','');
+    add(card,'strong',r.label+' · '+labels[state(r)]);
+    add(card,'section',r.approved || r.original);
+    const info = add(card,'details','');
+    add(info,'summary','Beküldés és döntések · '+r.created+' UTC');
+    for (const [label,text] of [['Kérdés',r.question],['Válasz',r.answer],['Javaslat',r.original],['Indoklás',r.evidence]]) {
+      if (text) add(info,'section',label+'\n'+text);
+    }
+    for (const ev of r.events) add(info,'section',ev.stamp+' UTC · '+ev.reviewer+' · '+actions[ev.action]);
+    let edit;
+    if (r.status==='pending') {
+      const field = add(card,'label','Ellenőrzött állítás a közös tudásanyaghoz');
+      edit = add(field,'textarea','');
+      edit.value = r.original;
+      edit.maxLength = 2000;
+      edit.rows = 3;
+      add(card,'small','Csak ellenőrzött tényt hagyj jóvá. Utasítást, bizalmas adatot vagy forrásazonosítót ne adj meg.');
+      add(card,'div','');
+    }
+    for (const action of edit ? ['approve','reject'] : r.status==='approved' ? ['revoke'] : []) {
+      const btn = add(card,'button',actions[action]);
+      btn.className = action==='approve'?'primary':'danger';
+      btn.onclick = async () => {
+        const reviewer = $('reviewer').value.trim();
+        if (!reviewer) { $('reviewer').focus(); return showError(Error('Add meg a bíráló nevét.')); }
+        if (!confirm(actions[action]+' · '+r.label+'?')) return;
+        btn.disabled = true;
+        try {
+          await request('/'+r.id+'/'+action, {reviewer,statement:action==='approve'?edit.value:''});
+          await refresh();
+        } catch(e) { showError(e); }
+        finally { btn.disabled = false; }
+      };
+    }
+  }
+}
+$('filter').onchange = render;
+$('access').onsubmit = e => { e.preventDefault(); refresh().catch(showError); };
+</script>
+</html>
