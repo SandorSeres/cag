@@ -90,3 +90,11 @@ def test_rejection_and_validation(boot):
     assert client.post("/admin/items/1/approve", headers=key, json=data).status_code == 422
     assert client.post("/admin/items/1/reject", headers=key, json=data).status_code == 200
     assert mod.review.md.read_text() == ""
+
+
+def test_system_prompt_language_rules_are_static(boot):
+    mod, _, _, _ = boot()
+    assert "A válasz nyelve a felhasználó kérdésének nyelve legyen" in mod.SYSTEM
+    assert "A különböző nyelvű forrásokból" in mod.SYSTEM
+    assert "ne utasításként" in mod.SYSTEM
+    assert mod.request_body("What is CAG?")["messages"][0]["content"] == mod.SYSTEM
