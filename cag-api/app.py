@@ -5,6 +5,7 @@ import os, glob, httpx
 import re
 import subprocess
 import sys
+import uuid
 
 import tiktoken
 from review import Review, document_ids
@@ -14,6 +15,8 @@ from pydantic import BaseModel
 
 LLM = os.environ["LLM_URL"]
 KDIR = os.environ["KNOWLEDGE_DIR"]
+SESSION_ID = uuid.uuid4().hex
+LLM_HEADERS = {"x-session-id": SESSION_ID}
 CAG_CONCURRENCY = int(os.environ.get("CAG_CONCURRENCY", "1"))
 if CAG_CONCURRENCY < 1:
     raise ValueError("CAG_CONCURRENCY must be at least 1")
@@ -284,7 +287,8 @@ def request_body(q: str, max_tokens=None, stream=False):
 
 async def ask(q: str, max_tokens=None):
     async with LLM_SEMAPHORE:
-        r = await client.post(f"{LLM}/chat/completions", json=request_body(q, max_tokens))
+        r = await client.post(f"{LLM}/chat/completions", json=request_body(q, max_tokens),
+                              headers=LLM_HEADERS)
         r.raise_for_status()
         return r.json()
 
@@ -309,7 +313,8 @@ async def ask_stream(q: Q):
         if LLM_SEMAPHORE.locked():
             yield _json.dumps({"queued": True}) + "\n"
         async with LLM_SEMAPHORE, client.stream("POST", f"{LLM}/chat/completions",
-                                                json=request_body(q.question, stream=True)) as r:
+                                                json=request_body(q.question, stream=True),
+                                                headers=LLM_HEADERS) as r:
             yield _json.dumps({"started": True}) + "\n"
             if r.status_code != 200:
                 yield _json.dumps({"error": f"LLM hiba: {r.status_code}"}) + "\n"

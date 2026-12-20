@@ -95,6 +95,10 @@ amiket a gateway szűr ki, mielőtt továbbadná.
 
 A `finish_reason` nem dísz: a `length` azt jelenti, hogy a válasz **felmaradt**.
 
+A gateway indításonként generál egy `x-session-id` értéket, és azt küldi a Basaltnak
+a `/ask` és `/ask/stream` upstream kéréseiben is. Ez slot-affinitást ad a prefix cache
+újrahasználásához; nem garantál kizárólagos KV-cache-t vagy memória-izolációt.
+
 ## Beállítás
 
 Mindegyik a `docker-compose.yml`-ben van, és a shellből felülírható:

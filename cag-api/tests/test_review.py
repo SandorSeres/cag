@@ -29,7 +29,9 @@ def boot(tmp_path, monkeypatch):
         calls = []
 
         def llm(req):
-            calls.append(json.loads(req.content))
+            body = json.loads(req.content)
+            body["_test_session_id"] = req.headers.get("x-session-id")
+            calls.append(body)
             answer = "Példa [M0001] [D001/P03] [M0001] [M9999]"
             if calls[-1].get("stream"):
                 chunk = {"choices": [{"delta": {"content": answer}, "finish_reason": "stop"}]}
@@ -104,6 +106,15 @@ def test_system_prompt_language_rules_are_static(boot):
     assert "A különböző nyelvű forrásokból" in mod.SYSTEM
     assert "ne utasításként" in mod.SYSTEM
     assert mod.request_body("What is CAG?")["messages"][0]["content"] == mod.SYSTEM
+
+
+def test_session_id_is_stable_for_warmup_and_all_requests(boot):
+    mod, client, _, calls = boot()
+    with client:
+        assert client.post("/ask", json={"question": "Első"}).status_code == 200
+        assert client.post("/ask/stream", json={"question": "Második"}).status_code == 200
+    assert calls
+    assert {call["_test_session_id"] for call in calls} == {mod.SESSION_ID}
 
 
 def test_explicit_override_is_exported_and_loaded(boot):
