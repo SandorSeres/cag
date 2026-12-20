@@ -108,13 +108,25 @@ def test_system_prompt_language_rules_are_static(boot):
     assert mod.request_body("What is CAG?")["messages"][0]["content"] == mod.SYSTEM
 
 
-def test_session_id_is_stable_for_warmup_and_all_requests(boot):
+@pytest.mark.parametrize("setting", [None, "false", "true"])
+def test_session_header_on_warmup_and_all_requests(boot, monkeypatch, setting):
+    if setting is None:
+        monkeypatch.delenv("CAG_SESSION_AFFINITY", raising=False)
+    else:
+        monkeypatch.setenv("CAG_SESSION_AFFINITY", setting)
     mod, client, _, calls = boot()
     with client:
         assert client.post("/ask", json={"question": "Első"}).status_code == 200
         assert client.post("/ask/stream", json={"question": "Második"}).status_code == 200
-    assert calls
-    assert {call["_test_session_id"] for call in calls} == {mod.SESSION_ID}
+    assert len(calls) == 3
+    ids = [call["_test_session_id"] for call in calls]
+    if setting == "true":
+        assert ids[0] and len(set(ids)) == 1
+        restarted, _, _, _ = boot()
+        assert restarted.LLM_HEADERS["x-session-id"] != ids[0]
+        assert restarted.SYSTEM == mod.SYSTEM
+    else:
+        assert ids == [None, None, None]
 
 
 def test_explicit_override_is_exported_and_loaded(boot):

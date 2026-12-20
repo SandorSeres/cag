@@ -77,6 +77,9 @@ therefore starts with an empty corpus and `/ask` answers from nothing until some
   silently truncates answers.
   It also sets the corpus ceiling: the server rejects any request where prompt plus
   `max_tokens` exceeds the window, so raising this lowers `context_limit` one-for-one.
+- `CAG_SESSION_AFFINITY` defaults to `false`. Only `true` (case-insensitive) enables
+  one process-wide upstream `x-session-id` for warmup, chat and streaming. Keep the
+  header out of the prompt. Verify cache reuse on the actual engine.
 - `CAG_CONCURRENCY` — maximum concurrent LLM requests made by this gateway. Direct runs default
   to `1`; Compose defaults to `2`. The model server must independently allow at least the same
   number of sequences (`MAX_SEQS` in `nemo-spark/compose.yaml`). Raising either setting requires

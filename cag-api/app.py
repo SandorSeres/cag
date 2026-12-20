@@ -15,8 +15,8 @@ from pydantic import BaseModel
 
 LLM = os.environ["LLM_URL"]
 KDIR = os.environ["KNOWLEDGE_DIR"]
-SESSION_ID = uuid.uuid4().hex
-LLM_HEADERS = {"x-session-id": SESSION_ID}
+SESSION_AFFINITY = os.getenv("CAG_SESSION_AFFINITY", "false").strip().lower() == "true"
+LLM_HEADERS = {"x-session-id": uuid.uuid4().hex} if SESSION_AFFINITY else {}
 CAG_CONCURRENCY = int(os.environ.get("CAG_CONCURRENCY", "1"))
 if CAG_CONCURRENCY < 1:
     raise ValueError("CAG_CONCURRENCY must be at least 1")

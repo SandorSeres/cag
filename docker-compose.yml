@@ -48,6 +48,7 @@ services:
       - CAG_MAX_TOKENS=${CAG_MAX_TOKENS:-4096}
       - CAG_REASONING_EFFORT=${CAG_REASONING_EFFORT:-low}
       # Raise this together with the model server's MAX_SEQS; the default is 2.
+      - CAG_SESSION_AFFINITY=${CAG_SESSION_AFFINITY:-false}
       - CAG_CONCURRENCY=${CAG_CONCURRENCY:-2}
     volumes:
       - ./knowledge:/knowledge-src:ro

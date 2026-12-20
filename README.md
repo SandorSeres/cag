@@ -95,9 +95,12 @@ amiket a gateway szűr ki, mielőtt továbbadná.
 
 A `finish_reason` nem dísz: a `length` azt jelenti, hogy a válasz **felmaradt**.
 
-A gateway indításonként generál egy `x-session-id` értéket, és azt küldi a Basaltnak
-a `/ask` és `/ask/stream` upstream kéréseiben is. Ez slot-affinitást ad a prefix cache
-újrahasználásához; nem garantál kizárólagos KV-cache-t vagy memória-izolációt.
+A gateway alapértelmezésben nem küld `x-session-id` fejlécet a modellnek.
+A `CAG_SESSION_AFFINITY=true ./start.sh` paranccsal bekapcsolható az összehasonlító
+méréshez. Ilyenkor az előmelegítés, a `/ask` és a `/ask/stream` ugyanazt a folyamat
+indulásakor generált azonosítót használja. A gyorsítótár újrafelhasználása a motortól függ.
+Visszaállítás: `CAG_SESSION_AFFINITY=false ./start.sh`. A környezeti változó
+módosítását a `docker compose restart` önmagában nem érvényesíti.
 
 ## Beállítás
 
@@ -108,6 +111,7 @@ Mindegyik a `docker-compose.yml`-ben van, és a shellből felülírható:
 | --- | --- | --- |
 | `KNOWLEDGE_MAX_TOKENS` | automatikus | üresen a soft korlát a hard ablak 75%-a; értéket adva annak opcionális felső határaként működik |
 | `CAG_MAX_TOKENS` | `4096` | válasz+gondolkodás közös kerete |
+| `CAG_SESSION_AFFINITY` | `false` | `true` esetén közös `x-session-id` fejléc a modellhívásokon |
 | `CAG_CONCURRENCY` | `2` (Compose) | a CAG párhuzamos LLM-kéréseinek száma; a modell `MAX_SEQS` értékét nem lépheti túl |
 | `CAG_REASONING_EFFORT` | `low` | szerver/model-specifikus érték; a shellben felülírható, `none` = mező kihagyva |
 | `CAG_PORT` | `8091` | host port (a `8080`-at az open-webui foglalja) |
