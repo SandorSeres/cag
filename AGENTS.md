@@ -80,6 +80,11 @@ therefore starts with an empty corpus and `/ask` answers from nothing until some
 - `CAG_SESSION_AFFINITY` defaults to `false`. Only `true` (case-insensitive) enables
   one process-wide upstream `x-session-id` for warmup, chat and streaming. Keep the
   header out of the prompt. Verify cache reuse on the actual engine.
+  On our NVIDIA DGX Spark running Basalt, the engine reprocessed the entire corpus
+  on every question after a restart with a shared session ID. Omitting the header
+  restored prefix cache reuse. Keep affinity off unless a comparison on the target
+  engine shows a benefit. Use the same corpus and different questions after warmup
+  in both runs. Compare cached prompt tokens and time to first token.
 - `CAG_CONCURRENCY` — maximum concurrent LLM requests made by this gateway. Direct runs default
   to `1`; Compose defaults to `2`. The model server must independently allow at least the same
   number of sequences (`MAX_SEQS` in `nemo-spark/compose.yaml`). Raising either setting requires

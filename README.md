@@ -95,6 +95,18 @@ amiket a gateway szűr ki, mielőtt továbbadná.
 
 A `finish_reason` nem dísz: a `length` azt jelenti, hogy a válasz **felmaradt**.
 
+### Basalt és a közös munkamenet-azonosító
+
+Az NVIDIA DGX Sparkon futó helyi Basalt rendszerünkben a közös `x-session-id`
+használatakor újraindítás után a motor minden kérdésnél újra feldolgozta a teljes
+tudásanyagot. A fejléc kikapcsolása után ismét felhasználta a gyorsítótárazott
+közös promptot. Ezért ennél a konfigurációnál hagyd meg a
+`CAG_SESSION_AFFINITY=false` alapbeállítást.
+
+Másik motor vagy verzió esetén azonos tudásanyaggal, előmelegítés után tegyél fel
+több különböző kérdést mindkét beállítással. Hasonlítsd össze a gyorsítótárból
+felhasznált prompttokenek számát és az első tokenig eltelt időt.
+
 A gateway alapértelmezésben nem küld `x-session-id` fejlécet a modellnek.
 A `CAG_SESSION_AFFINITY=true ./start.sh` paranccsal bekapcsolható az összehasonlító
 méréshez. Ilyenkor az előmelegítés, a `/ask` és a `/ask/stream` ugyanazt a folyamat
