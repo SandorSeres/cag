@@ -6,6 +6,8 @@ import re
 import subprocess
 import sys
 import uuid
+from pathlib import Path
+from urllib.parse import urlparse
 
 import tiktoken
 from review import Review, document_ids
@@ -26,6 +28,7 @@ if CAG_CONCURRENCY < 1:
 # missing, the gateway can still start, but with less knowledge.
 MERGE = os.environ.get("MERGE_SCRIPT", "/merge/merge-knowledge.py")
 MERGE_SOURCES = [s for s in os.environ.get("MERGE_SOURCES", "").split(":") if s]
+SOURCE_ROOT = Path(os.environ.get("SOURCE_ROOT", str(Path(MERGE).parent)))
 
 # Soft corpus size limit. The whole knowledge base goes at the start of every
 # prompt, so size affects response time rather than the model context window:
@@ -51,6 +54,48 @@ CITATION = re.compile(r"\[(D\d+|M\d+)(?:/P(\d+))?\]")
 REVIEW_DIR = os.getenv("REVIEW_DIR")
 
 
+def read_source_url(original_path):
+    for directory in (SOURCE_ROOT / "knowledge", SOURCE_ROOT / "knowledge-txt",
+                      SOURCE_ROOT / "pdf-archive"):
+        candidate = directory / f"{original_path}.url"
+        if not candidate.is_file():
+            continue
+        try:
+            url = candidate.read_text(encoding="utf-8").strip()
+        except (OSError, UnicodeError):
+            continue
+        parsed = urlparse(url)
+        if parsed.scheme in {"http", "https"} and parsed.netloc:
+            return url
+    return None
+
+
+def source_details(relative_path):
+    converted_path = Path(relative_path)
+    original_path = converted_path
+    if converted_path.suffix.lower() in {".md", ".txt"}:
+        original_candidates = (
+            converted_path.with_suffix(".pdf"),
+            converted_path.with_suffix(".html"),
+            converted_path.with_suffix(".htm"),
+        )
+        for directory in (SOURCE_ROOT / "pdf-archive", SOURCE_ROOT / "knowledge"):
+            for candidate in original_candidates:
+                if (directory / candidate).is_file():
+                    original_path = candidate
+                    break
+            if original_path != converted_path:
+                break
+    return original_path.as_posix(), read_source_url(original_path)
+
+
+def make_source(source_id, document, page=None, url=None):
+    source = {"id": source_id, "document": document, "page": page}
+    if url:
+        source["url"] = url
+    return source
+
+
 def load_knowledge(with_sources=False, versions=None):
     parts = []
     sources = {}
@@ -65,19 +110,16 @@ def load_knowledge(with_sources=False, versions=None):
             text = source_file.read()
         if versions is not None:
             versions[doc_id] = hashlib.sha256(text.encode("utf-8")).hexdigest()
-        sources[doc_id] = {"id": doc_id, "document": relative_path, "page": None}
+        document, url = source_details(relative_path)
+        sources[doc_id] = make_source(doc_id, document, url=url)
         for line in text.splitlines():
             match = PAGE_MARKER.fullmatch(line.strip())
             if not match:
                 continue
             page_number = int(match.group(1))
             source_id = f"{doc_id}/P{page_number:02d}"
-            sources[source_id] = {
-                "id": source_id,
-                "document": relative_path,
-                "page": page_number,
-            }
-        parts.append(f"[{doc_id}] {relative_path}\n{text}")
+            sources[source_id] = make_source(source_id, document, page=page_number, url=url)
+        parts.append(f"[{doc_id}] {document}\n{text}")
     prompt = "\n\n".join(parts)
     return (prompt, sources) if with_sources else prompt
 
@@ -105,6 +147,8 @@ def answer_with_sources(answer):
         label = source["document"]
         if source["page"] is not None:
             label += f" — {source['page']}. oldal"
+        if source.get("url"):
+            label = f"[{label}]({source['url']})"
         lines.append(f"- [{source['id']}] {label}")
     return answer.rstrip() + "\n\nForrások:\n" + "\n".join(lines), sources
 

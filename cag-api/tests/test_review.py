@@ -90,6 +90,43 @@ def test_lifecycle(boot):
     assert not item["active"] and len(item["events"]) == 2
 
 
+def test_pdf_source_uses_original_name_and_url(boot, tmp_path, monkeypatch):
+    archive = tmp_path / "pdf-archive"
+    archive.mkdir()
+    (archive / "z.pdf").write_bytes(b"%PDF-test")
+    knowledge = tmp_path / "knowledge"
+    knowledge.mkdir()
+    url = "https://example.com/original.pdf"
+    (knowledge / "z.pdf.url").write_text(url + "\n", encoding="utf-8")
+    monkeypatch.setenv("SOURCE_ROOT", str(tmp_path))
+
+    mod, client, _, _ = boot()
+
+    assert mod.SOURCE_INDEX["D001"]["document"] == "z.pdf"
+    assert mod.SOURCE_INDEX["D001"]["url"] == url
+    assert mod.SOURCE_INDEX["D001/P03"]["document"] == "z.pdf"
+    assert mod.SOURCE_INDEX["D001/P03"]["url"] == url
+    result = client.post("/ask", json={"question": "Mi?"}).json()
+    assert result["sources"][0]["document"] == "z.pdf"
+    assert url in result["answer"]
+    assert "z.txt" not in result["answer"]
+
+
+def test_html_source_uses_original_name_and_url(boot, tmp_path, monkeypatch):
+    knowledge = tmp_path / "knowledge"
+    knowledge.mkdir()
+    (knowledge / "z.html").write_text("<html><body>HTML</body></html>", encoding="utf-8")
+    (tmp_path / "docs" / "z.txt").write_text("Konvertált HTML.", encoding="utf-8")
+    url = "https://example.com/original.html"
+    (knowledge / "z.html.url").write_text(url + "\n", encoding="utf-8")
+    monkeypatch.setenv("SOURCE_ROOT", str(tmp_path))
+
+    mod, _, _, _ = boot()
+
+    assert mod.SOURCE_INDEX["D001"]["document"] == "z.html"
+    assert mod.SOURCE_INDEX["D001"]["url"] == url
+
+
 def test_rejection_and_validation(boot):
     mod, client, key, _ = boot()
     assert client.post("/suggestions", json={"statement": " "}).status_code == 422

@@ -68,6 +68,24 @@ Dobj fájlokat a `knowledge/` mappába, majd futtasd újra a `./start.sh`-t:
   átteszi a `pdf-archive/`-ba, így nem marad kétszer a lemezen. Az oldalakat rövid `[Pxx]`
   jelölésekkel látja el.
 
+URL-listából is töltheted be a forrásokat:
+
+```bash
+./fetch-sources.sh urls.txt
+./fetch-sources.sh --restart urls.txt
+```
+
+Az URL-lista soronként egy HTTP(S) URL-t tartalmazhat; üres sorokat és `#` megjegyzéseket
+kihagy. Az alapértelmezett **inkrementális** mód csak a még nem létező forrásokat tölti le,
+és meglévő fájlokat nem ír felül. PDF, TXT, MD, HTML és HTM támogatott; a HTML-ből UTF-8
+TXT készül, az eredeti HTML és a `.url` mellékfájl is megmarad.
+
+A `--fresh` opció **törli a `knowledge/`, `knowledge-txt/` és `pdf-archive/` teljes
+tartalmát**, majd az URL-listából újra mindent letölt. Ezért előtte megerősítést kér;
+automatizált futtatáshoz használd a `--fresh --yes` kombinációt. A `--restart` a
+`docker compose up -d --no-build` parancsot használja, tehát a forrásfrissítéshez nem kell
+képet építeni. Ha nem adod meg, a letöltés után ezt futtathatod kézzel.
+
 A `knowledge-txt/` (konvertált szöveg), `pdf-archive/` (archivált PDF-ek) és a belső
 `knowledge-all/` mind generált, egyik sincs a gitben — csak a `knowledge/` a te helyi anyagod.
 Friss clone ezért üres tudásanyaggal indul.
@@ -89,6 +107,21 @@ A gateway minden dokumentumhoz stabil `[Dxxx]` azonosítót rendel. A PDF-oldala
 gateway pedig ellenőrzi és kigyűjti őket. A `/ask` válasz `Források:` listát és
 `sources` mezőt ad, a stream `done` eseménye szintén `sources` mezőt tartalmaz; a UI
 listában jeleníti meg őket.
+
+PDF-ből konvertált szövegnél a forráslistában az eredeti PDF relatív fájlneve jelenik meg.
+Ha az eredeti dokumentum nyilvános URL-je ismert, a `knowledge/` mappába helyezz el egy
+`<eredeti fájlnév>.url` nevű fájlt, például `knowledge/business-values.pdf.url`. A fájl
+egy HTTP(S) URL-t tartalmazzon egy sorban. A konverzió után is működik, mert a `.url`
+fájl nem kerül át az archívumba. Már konvertált TXT-forrásnál a `knowledge-txt/`
+mappában is elhelyezhető. Ha nincs ilyen metaadat, a rendszer nem találgat URL-t;
+a forráslistában az eredeti fájlnév marad.
+HTML-forrásnál a konvertált TXT az eredeti HTML nevével és URL-jével jelenik meg.
+
+Példa a `knowledge/business-values.pdf.url` fájl tartalmára:
+
+```text
+https://example.com/ai-business-workspace.pdf
+```
 
 A `/ask/stream` nem SSE: a szerver a `data:` sorok közé `: keep-alive` kommenteket szúr,
 amiket a gateway szűr ki, mielőtt továbbadná.

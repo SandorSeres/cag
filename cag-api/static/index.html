@@ -236,7 +236,16 @@ function showSources(answer, sources) {
   list.className = 'source-list';
   for (const source of sources) {
     const item = document.createElement('li');
-    item.append(document.createTextNode(`[${source.id}] ${source.document}`));
+    if (source.url) {
+      const link = document.createElement('a');
+      link.href = source.url;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      link.textContent = source.document;
+      item.append(document.createTextNode(`[${source.id}] `), link);
+    } else {
+      item.append(document.createTextNode(`[${source.id}] ${source.document}`));
+    }
     if (source.page !== null && source.page !== undefined) {
       const page = document.createElement('span');
       setTranslatedText(page, 'source.page', { page: source.page });
