@@ -365,6 +365,12 @@ async def ui_js():
                                      "static", "ui.js"), media_type="application/javascript")
 
 
+@app.get("/vizslaai.png")
+async def vizslaai_png():
+    return FileResponse(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                     "static", "vizslaai.png"), media_type="image/png")
+
+
 @app.post("/ask")
 async def ask_endpoint(q: Q):
     d = await ask(q.question)
