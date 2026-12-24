@@ -1,3 +1,4 @@
+import asyncio
 import importlib
 import json
 import sqlite3
@@ -31,6 +32,7 @@ def boot(tmp_path, monkeypatch):
         def llm(req):
             body = json.loads(req.content)
             body["_test_session_id"] = req.headers.get("x-session-id")
+            body["_test_pin"] = req.headers.get("x-session-conversations")
             calls.append(body)
             answer = "Példa [M0001] [D001/P03] [M0001] [M9999]"
             if calls[-1].get("stream"):
@@ -156,6 +158,7 @@ def test_session_header_on_warmup_and_all_requests(boot, monkeypatch, setting):
         assert client.post("/ask", json={"question": "Első"}).status_code == 200
         assert client.post("/ask/stream", json={"question": "Második"}).status_code == 200
     assert len(calls) == 3
+    assert all(call["_test_pin"] is None for call in calls)
     ids = [call["_test_session_id"] for call in calls]
     if setting == "true":
         assert ids[0] and len(set(ids)) == 1
@@ -401,3 +404,60 @@ def test_legacy_cycles_are_excluded(boot):
     mod, client, key, _ = boot()
     assert not mod.review.sources
     assert [r["eligibility"] for r in client.get("/admin/items", headers=key).json()] == ["blocked"] * 2
+
+
+@pytest.mark.parametrize("count", [1, 2, 3, 4])
+def test_shared_warmup_and_requests(boot, monkeypatch, count):
+    monkeypatch.setenv("CAG_SHARED_SESSIONS", str(count))
+    monkeypatch.setenv("CAG_SESSION_AFFINITY", "true")
+    mod, client, _, calls = boot()
+    with client:
+        assert len(calls) == count
+        assert all(call["max_tokens"] == 1 for call in calls)
+        info = client.get("/knowledge").json()
+        assert info["shared_sessions"] == info["concurrency"] == count
+        for path in ("/ask", "/ask/stream"):
+            assert client.post(path, json={"question": "Teszt"}).status_code == 200
+    for i, call in enumerate(calls):
+        assert call["_test_session_id"] == f"vizsla-cag-{i % count + 1}"
+        assert call["_test_pin"] == "1"
+        assert call["messages"][0]["content"] == mod.SYSTEM
+
+
+def test_shared_stream_queue_and_release(boot, monkeypatch):
+    monkeypatch.setenv("CAG_SHARED_SESSIONS", "2")
+    mod, _, _, calls = boot()
+
+    async def stream():
+        return (await mod.ask_stream(mod.Q(question="Teszt"))).body_iterator
+
+    async def exercise():
+        first, second, third = await stream(), await stream(), await stream()
+        assert json.loads(await anext(first))["started"]
+        assert json.loads(await anext(second))["started"]
+        assert json.loads(await anext(third))["queued"]
+        waiting = asyncio.create_task(anext(third))
+        await asyncio.sleep(0)
+        assert not waiting.done() and len(calls) == 2
+        await second.aclose()
+        assert json.loads(await asyncio.wait_for(waiting, 1))["started"]
+        assert [c["_test_session_id"] for c in calls] == [
+            "vizsla-cag-1", "vizsla-cag-2", "vizsla-cag-2"]
+        await first.aclose()
+        await third.aclose()
+
+        entered = asyncio.Event()
+
+        async def blocked(*args, **kwargs):
+            entered.set()
+            await asyncio.Event().wait()
+
+        monkeypatch.setattr(mod.client, "post", blocked)
+        task = asyncio.create_task(mod.ask("Teszt"))
+        await asyncio.wait_for(entered.wait(), 1)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert mod.AVAILABLE.qsize() == 2
+
+    asyncio.run(exercise())

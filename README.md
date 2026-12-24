@@ -147,6 +147,36 @@ indulásakor generált azonosítót használja. A gyorsítótár újrafelhaszná
 Visszaállítás: `CAG_SESSION_AFFINITY=false ./start.sh`. A környezeti változó
 módosítását a `docker compose restart` önmagában nem érvényesíti.
 
+### Megosztott Basalt több alkalmazáshoz
+
+`./start.sh` továbbra is az eddigi módon indul. Alapból nincs munkamenet-fejléc,
+a Compose két párhuzamos kérést enged át. A `CAG_CONCURRENCY` ezt felülírhatja.
+
+| Indítás | Előmelegített Basalt-munkamenetek | Egyidejű CAG-kérések felső határa |
+| --- | --- | --- |
+| `./start.sh --shared` | 1 | 1 |
+| `./start.sh --shared 2` | 2 | 2 |
+| `./start.sh --shared 3` | 3 | 3 |
+| `./start.sh --shared 4` | 4 | 4 |
+
+A `--shared N` elsőbbséget élvez a `CAG_SESSION_AFFINITY` és a `CAG_CONCURRENCY`
+értékével szemben. Induláskor a gateway sorban előmelegíti az N munkamenetet
+ugyanazzal a tudásanyaggal. Mindegyik saját `x-session-id` azonosítót kap
+(`vizsla-cag-1`, `vizsla-cag-2` stb.) és `x-session-conversations: 1` fejlécet küld.
+Az `/ask` és az `/ask/stream` közösen használja a munkameneteket. Ha mind foglalt,
+a következő kérés megvárja az első felszabadulót. Egy gateway-folyamattal használd,
+mert a korlát folyamatonként érvényes, az azonosítók pedig rögzítettek.
+
+A [Basalt 0.11.0 munkamenet-kezelése](https://github.com/jesdga95/basalt/blob/v0.11.0/docs/api.md)
+nem garantál kizárólagos fizikai slotot vagy állandó cache-találatot. N legfeljebb
+a ténylegesen rendelkezésre álló slotok száma legyen. A tudásanyag több példánya
+növelheti a memóriaigényt és az indulási időt. A Basaltot nem kell újraindítani.
+Visszaálláshoz futtasd a `./start.sh` parancsot kapcsoló nélkül.
+
+Ellenőrzéshez futtasd a `curl -fsS localhost:8091/knowledge | jq '{shared_sessions, concurrency}'`
+parancsot. A `--shared 2` esetén mindkét érték 2. Ezután két egyidejű kérdésnél
+ellenőrizd a Basalt naplójában a slotokat és a `pp=.../...c` gyorsítótár-találatokat.
+
 ## Beállítás
 
 Mindegyik a `docker-compose.yml`-ben van, és a shellből felülírható:
@@ -156,6 +186,7 @@ Mindegyik a `docker-compose.yml`-ben van, és a shellből felülírható:
 | --- | --- | --- |
 | `KNOWLEDGE_MAX_TOKENS` | automatikus | üresen a soft korlát a hard ablak 75%-a; értéket adva annak opcionális felső határaként működik |
 | `CAG_MAX_TOKENS` | `4096` | válasz+gondolkodás közös kerete |
+| `CAG_SHARED_SESSIONS` | `0` | A start.sh állítja be. Közvetlen Compose-indításkor 1–4 kapcsolja be a megosztott módot. |
 | `CAG_SESSION_AFFINITY` | `false` | `true` esetén közös `x-session-id` fejléc a modellhívásokon |
 | `CAG_CONCURRENCY` | `2` (Compose) | a CAG párhuzamos LLM-kéréseinek száma; a modell `MAX_SEQS` értékét nem lépheti túl |
 | `CAG_REASONING_EFFORT` | `low` | szerver/model-specifikus érték; a shellben felülírható, `none` = mező kihagyva |

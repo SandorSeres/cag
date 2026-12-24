@@ -7,6 +7,17 @@ cd "$(dirname "$(readlink -f "$0")")"
 LLM_URL=${LLM_URL:-http://localhost:8013}
 CAG_PORT=${CAG_PORT:-8091}
 
+export CAG_SHARED_SESSIONS=0
+if (( $# )); then
+    if [[ $1 != --shared || $# -gt 2 || ! ${2-1} =~ ^[1-4]$ ]]; then
+        echo "Használat: ./start.sh [--shared [1-4]]" >&2
+        exit 2
+    fi
+    export CAG_SHARED_SESSIONS=${2-1}
+    export CAG_CONCURRENCY=$CAG_SHARED_SESSIONS
+    echo "=> Megosztott Basalt: $CAG_SHARED_SESSIONS előmelegített CAG-munkamenet"
+fi
+
 echo "=> LLM ellenorzese: $LLM_URL"
 if ! curl -fsS -m 10 "$LLM_URL/v1/models" 2>/dev/null | grep -q shared-local; then
     echo "HIBA: a shared-local nem talalhato a $LLM_URL cimen." >&2
@@ -22,7 +33,11 @@ docker compose up -d --build --quiet-pull > /dev/null
 docker compose ps --format '   {{.Service}}\t{{.Status}}'
 
 echo "=> varakozas a gateway-re: http://localhost:$CAG_PORT"
-for _ in $(seq 1 60); do
+attempts=60
+if (( CAG_SHARED_SESSIONS )); then
+    attempts=$((60 + 150 * CAG_SHARED_SESSIONS))
+fi
+for _ in $(seq 1 "$attempts"); do
     if curl -fsS -m 3 "http://localhost:$CAG_PORT/knowledge" >/dev/null 2>&1; then
         echo "   felkelt"
         curl -s "http://localhost:$CAG_PORT/knowledge" | python3 -m json.tool
@@ -63,6 +78,6 @@ PY
     sleep 2
 done
 
-echo "HIBA: a gateway 120 mp alatt nem lett elerheto a $CAG_PORT porton." >&2
+echo "HIBA: a gateway a várakozási időn belül nem lett elerheto a $CAG_PORT porton." >&2
 echo "     A naplok: docker compose ps -a  es  ./logs.sh" >&2
 exit 1

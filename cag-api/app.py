@@ -6,6 +6,7 @@ import re
 import subprocess
 import sys
 import uuid
+from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -19,7 +20,10 @@ LLM = os.environ["LLM_URL"]
 KDIR = os.environ["KNOWLEDGE_DIR"]
 SESSION_AFFINITY = os.getenv("CAG_SESSION_AFFINITY", "false").strip().lower() == "true"
 LLM_HEADERS = {"x-session-id": uuid.uuid4().hex} if SESSION_AFFINITY else {}
-CAG_CONCURRENCY = int(os.environ.get("CAG_CONCURRENCY", "1"))
+SHARED_SESSIONS = int(os.getenv("CAG_SHARED_SESSIONS", "0"))
+if not 0 <= SHARED_SESSIONS <= 4:
+    raise ValueError("CAG_SHARED_SESSIONS must be between 0 and 4")
+CAG_CONCURRENCY = SHARED_SESSIONS or int(os.environ.get("CAG_CONCURRENCY", "1"))
 if CAG_CONCURRENCY < 1:
     raise ValueError("CAG_CONCURRENCY must be at least 1")
 
@@ -281,6 +285,8 @@ if CONTEXT_OVERFLOW > 0:
 
 def knowledge_payload():
     return {"knowledge_dir": KDIR,
+            "shared_sessions": SHARED_SESSIONS,
+            "concurrency": CAG_CONCURRENCY,
             "review_enabled": review is not None,
             "active_approved": len(review.sources) if review else 0,
             "estimated_tokens": KNOWLEDGE_TOKENS,
@@ -302,7 +308,23 @@ app = FastAPI()
 if review:
     review.install(app)
 client = httpx.AsyncClient(timeout=300)
-LLM_SEMAPHORE = asyncio.Semaphore(CAG_CONCURRENCY)
+# One FIFO for both endpoints. A session is leased until its upstream stream closes.
+AVAILABLE = asyncio.Queue(maxsize=CAG_CONCURRENCY)
+for index in range(CAG_CONCURRENCY):
+    AVAILABLE.put_nowait({
+        "x-session-id": f"vizsla-cag-{index + 1}",
+        "x-session-conversations": "1",
+    } if SHARED_SESSIONS else LLM_HEADERS)
+
+
+@asynccontextmanager
+async def upstream_session():
+    headers = await AVAILABLE.get()
+    try:
+        yield headers
+    finally:
+        AVAILABLE.put_nowait(headers)
+        AVAILABLE.task_done()
 
 
 class Q(BaseModel):
@@ -330,9 +352,9 @@ def request_body(q: str, max_tokens=None, stream=False):
     return body
 
 async def ask(q: str, max_tokens=None):
-    async with LLM_SEMAPHORE:
+    async with upstream_session() as headers:
         r = await client.post(f"{LLM}/chat/completions", json=request_body(q, max_tokens),
-                              headers=LLM_HEADERS)
+                              headers=headers)
         r.raise_for_status()
         return r.json()
 
@@ -340,7 +362,9 @@ async def ask(q: str, max_tokens=None):
 async def warmup():
     # max_tokens=1: the server sets the thinking budget to ~0, so warmup remains
     # a real request with the full prompt and fills the prefix cache.
-    await ask("Szia", max_tokens=1)
+    # Before admission, a sequential FIFO pass visits each pinned session once.
+    for _ in range(SHARED_SESSIONS or 1):
+        await ask("Szia", max_tokens=1)
 
 @app.post("/ask/stream")
 async def ask_stream(q: Q):
@@ -354,11 +378,12 @@ async def ask_stream(q: Q):
     """
     async def events():
         answer_parts = []
-        if LLM_SEMAPHORE.locked():
+        if AVAILABLE.empty():
             yield _json.dumps({"queued": True}) + "\n"
-        async with LLM_SEMAPHORE, client.stream("POST", f"{LLM}/chat/completions",
-                                                json=request_body(q.question, stream=True),
-                                                headers=LLM_HEADERS) as r:
+        async with upstream_session() as headers, client.stream(
+            "POST", f"{LLM}/chat/completions",
+            json=request_body(q.question, stream=True), headers=headers,
+        ) as r:
             yield _json.dumps({"started": True}) + "\n"
             if r.status_code != 200:
                 yield _json.dumps({"error": f"LLM hiba: {r.status_code}"}) + "\n"
