@@ -7,6 +7,7 @@ import subprocess
 import sys
 import unicodedata
 import uuid
+from collections import OrderedDict
 from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import urlparse
@@ -15,7 +16,7 @@ import tiktoken
 from review import Review, document_ids
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi import FastAPI
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 LLM = os.environ["LLM_URL"]
 KDIR = os.environ["KNOWLEDGE_DIR"]
@@ -342,6 +343,18 @@ def answer_with_sources(answer):
     return answer.rstrip() + "\n\nForrások:\n" + "\n".join(lines), sources
 
 
+def memory_answer(answer):
+    answer, sources = normalized_citations(answer)
+    if sources:
+        source_sections = list(SOURCE_SECTION.finditer(answer))
+        if source_sections:
+            source_section = source_sections[-1]
+            remainder = answer[source_section.end():]
+            if not remainder.strip() or re.search(r"\[(?:D\d+|M\d+)", remainder):
+                answer = answer[:source_section.start()]
+    return answer.rstrip()
+
+
 def est_tokens(text):
     """Measure tokens with the encoding used by the shared-local tokenizer.
 
@@ -646,6 +659,31 @@ async def upstream_session():
 
 class Q(BaseModel):
     question: str
+    conversation_id: str | None = Field(default=None, min_length=1, max_length=128)
+
+
+MEMORY_PAIRS = 3
+MEMORY_CONVERSATIONS = 128
+CONVERSATION_MEMORY = OrderedDict()
+
+
+def conversation_history(conversation_id):
+    if not conversation_id:
+        return []
+    return list(CONVERSATION_MEMORY.get(conversation_id, ()))
+
+
+def remember_conversation(conversation_id, question, answer):
+    if not conversation_id or not question.strip() or not answer.strip():
+        return
+    history = list(CONVERSATION_MEMORY.pop(conversation_id, ()))
+    history.extend([
+        {"role": "user", "content": question},
+        {"role": "assistant", "content": memory_answer(answer)},
+    ])
+    CONVERSATION_MEMORY[conversation_id] = history[-MEMORY_PAIRS * 2:]
+    while len(CONVERSATION_MEMORY) > MEMORY_CONVERSATIONS:
+        CONVERSATION_MEMORY.popitem(last=False)
 
 
 @app.get("/knowledge")
@@ -653,11 +691,13 @@ async def knowledge_status():
     return knowledge_payload()
 
 
-def request_body(q: str, max_tokens=None, stream=False):
+def request_body(q: str, max_tokens=None, stream=False, conversation_id=None):
+    messages = [{"role": "system", "content": SYSTEM}]
+    messages.extend(conversation_history(conversation_id))
+    messages.append({"role": "user", "content": q})
     body = {
         "model": os.environ.get("LLM_MODEL", "shared-local"),
-        "messages": [{"role": "system", "content": SYSTEM},
-                     {"role": "user", "content": q}],
+        "messages": messages,
         "max_tokens": max_tokens or MAX_TOKENS, "temperature": 0.2}
     # "none" disables the field client-side; every other value is passed through
     # unchanged because accepted values are model-dependent.
@@ -668,9 +708,10 @@ def request_body(q: str, max_tokens=None, stream=False):
         body["stream_options"] = {"include_usage": True}
     return body
 
-async def ask(q: str, max_tokens=None):
+async def ask(q: str, max_tokens=None, conversation_id=None):
     async with upstream_session() as headers:
-        r = await client.post(f"{LLM}/chat/completions", json=request_body(q, max_tokens),
+        r = await client.post(f"{LLM}/chat/completions",
+                              json=request_body(q, max_tokens, conversation_id=conversation_id),
                               headers=headers)
         r.raise_for_status()
         return r.json()
@@ -696,6 +737,7 @@ async def ask_stream(q: Q):
     question, metadata = route_question(q.question)
     if metadata is not None:
         raw_answer, answer, sources = metadata
+        remember_conversation(q.conversation_id, q.question, raw_answer)
 
         async def metadata_events():
             yield _json.dumps({"started": True}) + "\n"
@@ -714,7 +756,8 @@ async def ask_stream(q: Q):
             yield _json.dumps({"queued": True}) + "\n"
         async with upstream_session() as headers, client.stream(
             "POST", f"{LLM}/chat/completions",
-            json=request_body(question, stream=True), headers=headers,
+            json=request_body(question, stream=True, conversation_id=q.conversation_id),
+            headers=headers,
         ) as r:
             yield _json.dumps({"started": True}) + "\n"
             if r.status_code != 200:
@@ -747,6 +790,7 @@ async def ask_stream(q: Q):
                 if usage:
                     yield _json.dumps({"usage": usage}) + "\n"
             answer, sources = answer_with_sources("".join(answer_parts))
+            remember_conversation(q.conversation_id, q.question, answer)
             yield _json.dumps({"done": True, "finish_reason": finish,
                                "answer": answer, "sources": sources,
                                "knowledge": knowledge_payload()}) + "\n"
@@ -777,12 +821,14 @@ async def ask_endpoint(q: Q):
     question, metadata = route_question(q.question)
     if metadata is not None:
         _, answer, sources = metadata
+        remember_conversation(q.conversation_id, q.question, answer)
         return {"answer": answer, "sources": sources, "finish_reason": "stop",
                 "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
                 "knowledge": knowledge_payload()}
-    d = await ask(question)
+    d = await ask(question, conversation_id=q.conversation_id)
     choice = d["choices"][0]
     answer, sources = answer_with_sources(choice["message"]["content"])
+    remember_conversation(q.conversation_id, q.question, answer)
     # length indicates that the answer was truncated: without it, the user gets
     # incomplete text that looks like a complete answer.
     return {"answer": answer,

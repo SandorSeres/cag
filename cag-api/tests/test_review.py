@@ -290,6 +290,73 @@ def test_metadata_stream_uses_document_id_not_page_citation(boot, tmp_path):
     assert len(calls) == 0
 
 
+def test_conversation_memory_keeps_last_three_pairs_and_preserves_system(boot):
+    module, client, _, calls = boot()
+    conversation_id = "memory-limit"
+    for question in ("Első?", "Második?", "Harmadik?", "Negyedik?"):
+        response = client.post("/ask", json={
+            "question": question, "conversation_id": conversation_id})
+        assert response.status_code == 200
+
+    client.post("/ask", json={"question": "Ötödik?", "conversation_id": conversation_id})
+    messages = calls[-1]["messages"]
+    assert messages[0] == {"role": "system", "content": module.SYSTEM}
+    history = messages[1:-1]
+    assert [message["role"] for message in history] == ["user", "assistant"] * 3
+    assert [message["content"] for message in history[::2]] == [
+        "Második?", "Harmadik?", "Negyedik?"]
+    assert all("Források:" not in message["content"]
+               for message in history if message["role"] == "assistant")
+
+
+def test_conversation_memory_is_isolated_and_optional(boot):
+    _, client, _, calls = boot()
+    client.post("/ask", json={"question": "A kérdés", "conversation_id": "a"})
+    client.post("/ask", json={"question": "B kérdés", "conversation_id": "b"})
+    client.post("/ask", json={"question": "A következő", "conversation_id": "a"})
+    messages = calls[-1]["messages"]
+    assert messages[1]["content"] == "A kérdés"
+    assert messages[2]["role"] == "assistant"
+    assert messages[3]["content"] == "A következő"
+    assert "B kérdés" not in [message["content"] for message in messages]
+
+    client.post("/ask", json={"question": "Nincs azonosító"})
+    assert len(calls[-1]["messages"]) == 2
+
+
+@pytest.mark.parametrize("endpoint", ["/ask", "/ask/stream"])
+def test_metadata_answers_are_conversation_memory(boot, endpoint):
+    _, client, _, calls = boot()
+    conversation_id = "metadata-memory"
+    response = client.post(endpoint, json={
+        "question": "hány oldalas z?", "conversation_id": conversation_id})
+    assert response.status_code == 200
+    assert not calls
+
+    client.post("/ask", json={
+        "question": "Mi a z.txt tartalma?", "conversation_id": conversation_id})
+    messages = calls[-1]["messages"]
+    assert len(messages) == 4
+    assert messages[1]["content"] == "hány oldalas z?"
+    assert messages[2]["role"] == "assistant"
+    assert "PDF-oldalt" in messages[2]["content"]
+    assert "Források:" not in messages[2]["content"]
+
+
+def test_streamed_answer_is_conversation_memory(boot):
+    _, client, _, calls = boot()
+    conversation_id = "stream-memory"
+    response = client.post("/ask/stream", json={
+        "question": "Első stream", "conversation_id": conversation_id})
+    assert response.status_code == 200
+    client.post("/ask", json={
+        "question": "Második stream", "conversation_id": conversation_id})
+    messages = calls[-1]["messages"]
+    assert len(messages) == 4
+    assert messages[1]["content"] == "Első stream"
+    assert messages[2]["role"] == "assistant"
+
+
 @pytest.mark.parametrize("setting", [None, "false", "true"])
 def test_session_header_on_warmup_and_all_requests(boot, monkeypatch, setting):
     if setting is None:

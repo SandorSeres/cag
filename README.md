@@ -159,6 +159,16 @@ Friss clone ezért üres tudásanyaggal indul.
 | `POST /ask/stream` | NDJSON: soronként egy JSON (`token`, `usage`, `done`, `answer`, `sources`) |
 | `GET /knowledge` | corpus mérete a korláthoz képest (`too_large`, `overflow_tokens`) |
 
+### Beszélgetés memória
+
+A chat felület böngészőnként egy véletlen `conversation_id`-t tárol a `localStorage`-ban, és ezt
+küldi el az `/ask` és `/ask/stream` kérésekben. A gateway a process memóriájában beszélgetésenként
+legfeljebb 3 sikeres kérdés–válasz párt tart meg; a következő kérésben ezek a változatlan `SYSTEM`
+üzenet után, az aktuális kérdés előtt kerülnek a modellhívásba. Az azonosító nélküli API-kérések
+továbbra is önállóak maradnak. A forráslista nem kerül a tárolt történetbe. A memória
+konténer-újraindításkor törlődik, és maximum 128 beszélgetést tárol; a tudásbázist, a katalógust
+és a jóváhagyott javításokat tartalmazó `SYSTEM` prefix byte-onként változatlan marad.
+
 ## Forrásmegjelölés
 
 A gateway minden dokumentumhoz stabil `[Dxxx]` azonosítót rendel. A PDF-oldalakhoz

@@ -103,6 +103,13 @@ const input = document.getElementById('q');
 const send = document.getElementById('send');
 const problem = document.getElementById('problem');
 
+const conversationKey = 'cag.conversationId';
+let conversationId = localStorage.getItem(conversationKey);
+if (!conversationId) {
+  conversationId = crypto.randomUUID();
+  localStorage.setItem(conversationKey, conversationId);
+}
+
 function translatedError(error, key, values = {}) {
   error.i18nKey = key;
   error.i18nValues = values;
@@ -327,7 +334,7 @@ document.getElementById('f').addEventListener('submit', async event => {
     const res = await fetch('/ask/stream', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ question })
+      body: JSON.stringify({ question, conversation_id: conversationId })
     });
     if (!res.ok || !res.body) throw new Error('HTTP ' + res.status);
 
