@@ -445,13 +445,40 @@ def metadata_answer(question):
     return answer, [document]
 
 
-def metadata_response(question):
+# Only shortcut requests fully explained by catalog vocabulary and the title.
+# Unknown wording is safer to forward, even with a single question mark.
+CATALOG_WORDS = frozenset("""
+    a az egy melyik milyen konyv konyvek dokumentum dokumentumok erheto erhetoek
+    elerheto elerhetoek el vannak van hany oldal oldalt oldalas hanyoldalas
+    oldalszam oldalszama tartalmaz cimu betoltott szerint tudasbazisban pdf
+    what which how many pages page count number of the is are in does have
+    available books book documents document list please
+""".split())
+
+
+def route_question(question):
+    """Return the upstream question and an optional complete local response."""
     result = metadata_answer(question)
     if result is None:
-        return None
-    raw_answer, _ = result
-    answer, sources = answer_with_sources(raw_answer)
-    return raw_answer, answer, sources
+        return question, None
+    raw_answer, documents = result
+    normalized = normalized_text(question).strip().rstrip("?.!")
+    words = set(re.findall(r"\w+", normalized))
+    if len(documents) == 1:
+        title = normalized_text(documents[0]["document"])
+        words.difference_update(re.findall(r"\w+", title))
+    if words <= CATALOG_WORDS and not re.search(r"[?!;]", normalized):
+        answer, sources = answer_with_sources(raw_answer)
+        return question, (raw_answer, answer, sources)
+
+    # The full catalog is already in SYSTEM. Avoid duplicating it or selecting
+    # a single document for a question that may reference several books.
+    hint = "Az oldalszámokhoz és a könyvlistához használd a hiteles dokumentumkatalógust."
+    if len(documents) == 1:
+        hint += "\n" + catalog_line(documents[0])
+    return (f"{question}\n\n{hint}\n"
+            "Minden részkérdésre külön válaszolj a kérdés nyelvén, pontos "
+            "forráshivatkozással. Jelezd, ha valamelyikhez nincs elég adat."), None
 
 
 SYSTEM = (
@@ -666,7 +693,7 @@ async def ask_stream(q: Q):
     here in the gateway. reasoning/reasoning_content becomes a separate thinking
     event, while content becomes a token NDJSON event.
     """
-    metadata = metadata_response(q.question)
+    question, metadata = route_question(q.question)
     if metadata is not None:
         raw_answer, answer, sources = metadata
 
@@ -687,7 +714,7 @@ async def ask_stream(q: Q):
             yield _json.dumps({"queued": True}) + "\n"
         async with upstream_session() as headers, client.stream(
             "POST", f"{LLM}/chat/completions",
-            json=request_body(q.question, stream=True), headers=headers,
+            json=request_body(question, stream=True), headers=headers,
         ) as r:
             yield _json.dumps({"started": True}) + "\n"
             if r.status_code != 200:
@@ -747,13 +774,13 @@ async def vizslaai_png():
 
 @app.post("/ask")
 async def ask_endpoint(q: Q):
-    metadata = metadata_response(q.question)
+    question, metadata = route_question(q.question)
     if metadata is not None:
         _, answer, sources = metadata
         return {"answer": answer, "sources": sources, "finish_reason": "stop",
                 "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
                 "knowledge": knowledge_payload()}
-    d = await ask(q.question)
+    d = await ask(question)
     choice = d["choices"][0]
     answer, sources = answer_with_sources(choice["message"]["content"])
     # length indicates that the answer was truncated: without it, the user gets

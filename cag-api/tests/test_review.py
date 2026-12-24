@@ -604,3 +604,40 @@ def test_shared_stream_queue_and_release(boot, monkeypatch):
         assert mod.AVAILABLE.qsize() == 2
 
     asyncio.run(exercise())
+
+
+PAGE_QUESTION = "Hány oldalas a Fekete gyémántok című könyv a betöltött dokumentum szerint?"
+CONTENT_QUESTION = (
+    "Mi az utolsó öt fejezet címe? Melyik az utolsó elérhető oldal, és mi az utolsó "
+    "három mondata? Minden válaszhoz adj pontos forráshivatkozást."
+)
+
+
+@pytest.mark.parametrize("endpoint", ["/ask", "/ask/stream"])
+@pytest.mark.parametrize("question", [
+    f"{PAGE_QUESTION} {CONTENT_QUESTION}",
+    f"{CONTENT_QUESTION} {PAGE_QUESTION}",
+    "Hány oldalas a Fekete gyémántok és ki a főszereplője?",
+    "Milyen könyvek érhetők el? Foglald össze mindegyiket!",
+    "How many pages does Fekete gyémántok have and who is the protagonist?",
+])
+def test_mixed_catalog_requests_reach_model(boot, tmp_path, endpoint, question):
+    docs = tmp_path / "docs"
+    (docs / "Fekete gyémántok.txt").write_text("[P292]\nVége.", encoding="utf-8")
+    mod, client, _, calls = boot()
+    prefix = mod.SYSTEM
+    direct = client.post("/ask", json={"question": PAGE_QUESTION}).json()
+    assert "292 PDF-oldalt" in direct["answer"] and not calls
+
+    calls.answers["value"] = "Vége. [D001/P292]"
+    response = client.post(endpoint, json={"question": question})
+    result = (response.json() if endpoint == "/ask"
+              else json.loads(response.text.splitlines()[-1]))
+    assert result["sources"][0]["id"] == "D001/P292"
+    assert len(calls) == 1
+    system, user = calls[0]["messages"]
+    assert system["content"] == prefix
+    assert user["content"].startswith(question + "\n")
+    assert "Minden részkérdésre" in user["content"]
+    if "Fekete" in question:
+        assert "[D001] — 292 PDF-oldal" in user["content"]

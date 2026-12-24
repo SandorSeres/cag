@@ -175,8 +175,14 @@ Ha hiányzik egy oldal, a tartományokat külön jelöli, például
 `[D013/114-115] [D013/P117]`. A stream `done` eseménye a normalizált `answer`
 mezőt is adja, így a felület a végleges, összevont hivatkozásokat mutatja.
 
-A könyvlista- és PDF-oldalszám-kérdésekre a gateway a hiteles dokumentumkatalógusból
-válaszol, nem a modell találgatása alapján. A `[Pxx]` jelölés PDF-oldalt jelöl, nem a
+Az egyszerű könyvlista- és PDF-oldalszám-kérdéseket a gateway közvetlenül a hiteles
+dokumentumkatalógusból válaszolja meg. Ha a kérés más feladatot is tartalmaz, vagy a
+megfogalmazás bizonytalan, az `/ask` és az `/ask/stream` a teljes kérdést továbbítja
+a modellnek. A gateway ilyenkor minden részkérdéshez külön választ és forrást kér.
+A katalógusra vonatkozó emlékeztető a felhasználói üzenetbe kerül, így a közös
+rendszerüzenet változatlan marad.
+
+A `[Pxx]` jelölés PDF-oldalt jelöl, nem a
 könyv nyomtatott oldalszámát; a katalógus oldalszáma a konvertált PDF utolsó oldaljele.
 
 PDF-ből konvertált szövegnél a forráslistában az eredeti PDF relatív fájlneve jelenik meg,
