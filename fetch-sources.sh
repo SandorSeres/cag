@@ -10,18 +10,20 @@ usage() {
     cat <<'EOF'
 Használat: ./fetch-sources.sh [opciók] URL_LISTA
 
-Az URL_LISTA soronként egy HTTP(S) URL-t tartalmazhat.
+Az URL_LISTA soronként egy HTTP(S) URL-t, vagy `cím|URL` / `cím: URL` formátumot tartalmazhat.
+A URL végén lévő `[8]`-szerű lábjegyzet-jelöléseket eltávolítja.
 Alapértelmezett mód: inkrementális, meglévő fájlokat nem ír felül.
 
   --incremental   Csak a még nem létező forrásokat tölti le (alapértelmezett).
   --fresh         Törli a knowledge/, knowledge-txt/ és pdf-archive/ tartalmát,
                   majd az URL-listából újra mindent letölt.
   --yes           A --fresh megerősítését kihagyja automatizáláshoz.
-  --restart       A letöltés után docker compose up -d --no-build parancsot futtat.
+  --restart       Építés nélkül újraindítja a CAG-ot az új tudásbázissal.
   --no-restart    Csak letölt és konvertál, a konténert nem indítja újra.
   -h, --help      Ezt a súgót mutatja.
 
 PDF, TXT, MD, HTML és HTM forrásokat támogat. A HTML-ből UTF-8 TXT készül.
+Ha megadjuk a címet, az a forrásmegjelölésben is megjelenik.
 EOF
 }
 
@@ -114,6 +116,40 @@ cleanup() {
     rm -rf -- "$work_dir"
 }
 trap cleanup EXIT
+
+parse_source_line() {
+    python3 - "$1" <<'PY'
+import re
+import sys
+from urllib.parse import urlsplit
+
+line = sys.argv[1].strip()
+match = re.search(r"https?://[^\s]+", line)
+if match is None:
+    raise SystemExit("HIBA: nem található HTTP(S) URL a sorban.")
+
+url = re.sub(r"(?:\[\d+\])+$", "", match.group(0))
+parsed = urlsplit(url)
+if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+    raise SystemExit("HIBA: érvénytelen HTTP(S) URL.")
+if any(ord(character) < 32 or ord(character) == 127 for character in url):
+    raise SystemExit("HIBA: vezérlő karakter az URL-ben.")
+
+prefix = line[:match.start()].strip()
+title = ""
+if prefix:
+    if prefix.endswith(":"):
+        title = prefix[:-1].strip()
+    elif prefix.endswith("|"):
+        title = prefix[:-1].strip()
+    else:
+        raise SystemExit("HIBA: a cím és az URL közé `|` vagy `:` kell.")
+title = " ".join(title.split())
+if not title:
+    title = "-"
+print(title + "\x1f" + url)
+PY
+}
 
 candidate_filename() {
     python3 - "$1" <<'PY'
@@ -291,16 +327,39 @@ write_url() {
     printf '%s\n' "$url" > "$destination"
 }
 
+write_title() {
+    local destination=$1
+    local title=$2
+    if [[ "$title" == "-" || -z "$title" ]]; then
+        return 0
+    fi
+    if [[ -e "$destination" ]]; then
+        echo "HIBA: a cél már létezik: $destination" >&2
+        return 1
+    fi
+    printf '%s\n' "$title" > "$destination"
+}
+
 downloaded=0
 skipped=0
 failed=0
 
 while IFS= read -r line || [[ -n "$line" ]]; do
     line=${line%$'\r'}
-    url=${line#"${line%%[![:space:]]*}"}
-    url=${url%"${url##*[![:space:]]}"}
-    if [[ -z "$url" || "$url" == \#* ]]; then
+    source_line=${line#"${line%%[![:space:]]*}"}
+    source_line=${source_line%"${source_line##*[![:space:]]}"}
+    if [[ -z "$source_line" || "$source_line" == \#* ]]; then
         continue
+    fi
+
+    if ! parsed_source=$(parse_source_line "$source_line"); then
+        echo "HIBA: érvénytelen forrássor: $source_line" >&2
+        ((failed += 1))
+        continue
+    fi
+    IFS=$'\x1f' read -r title url <<< "$parsed_source"
+    if [[ "$title" == "-" ]]; then
+        title=""
     fi
 
     if ! candidate=$(candidate_filename "$url"); then
@@ -347,18 +406,21 @@ while IFS= read -r line || [[ -n "$line" ]]; do
             converted_path="$TXT_DIR/$stem.txt"
             sidecar_path="$KNOWLEDGE_DIR/$filename.url"
             converted_sidecar_path=""
+            title_path="$KNOWLEDGE_DIR/$filename.title"
             ;;
         html)
             raw_path="$KNOWLEDGE_DIR/$filename"
             converted_path="$KNOWLEDGE_DIR/$stem.txt"
             sidecar_path="$KNOWLEDGE_DIR/$filename.url"
             converted_sidecar_path="$KNOWLEDGE_DIR/$stem.txt.url"
+            title_path="$KNOWLEDGE_DIR/$filename.title"
             ;;
         txt|md)
             raw_path="$KNOWLEDGE_DIR/$filename"
             converted_path=$raw_path
             sidecar_path="$KNOWLEDGE_DIR/$filename.url"
             converted_sidecar_path=""
+            title_path="$KNOWLEDGE_DIR/$filename.title"
             ;;
         *)
             echo "HIBA: ismeretlen tartalomtípus: $kind" >&2
@@ -368,6 +430,7 @@ while IFS= read -r line || [[ -n "$line" ]]; do
     esac
 
     if [[ -e "$raw_path" || -e "$converted_path" || -e "$sidecar_path" ||
+          -e "$title_path" ||
           ( -n "$converted_sidecar_path" && -e "$converted_sidecar_path" ) ]]; then
         echo "KIHAGY $url (a cél már létezik: $filename)"
         ((skipped += 1))
@@ -408,8 +471,20 @@ while IFS= read -r line || [[ -n "$line" ]]; do
         ((failed += 1))
         continue
     fi
+    if ! write_title "$title_path" "$title"; then
+        rm -f -- "$raw_path" "$sidecar_path"
+        if [[ "$kind" == html ]]; then
+            rm -f -- "$converted_path" "$converted_sidecar_path"
+        fi
+        ((failed += 1))
+        continue
+    fi
 
-    echo "OK $url -> $filename"
+    if [[ -n "$title" ]]; then
+        echo "OK $title -> $filename"
+    else
+        echo "OK $url -> $filename"
+    fi
     ((downloaded += 1))
 done < "$url_list"
 
@@ -417,12 +492,12 @@ echo "Kész: $downloaded letöltve/konvertálva, $skipped kihagyva, $failed hib�
 
 if [[ "$restart" == true ]]; then
     echo "=> CAG frissítése építés nélkül"
-    if ! (cd "$ROOT_DIR" && docker compose up -d --no-build); then
-        echo "HIBA: a docker compose --no-build futtatása sikertelen." >&2
+    if ! (cd "$ROOT_DIR" && docker compose up -d --no-build --force-recreate pdf-prep cag-api); then
+        echo "HIBA: a CAG építés nélküli újraindítása sikertelen." >&2
         exit 1
     fi
 else
-    echo "A CAG frissítéséhez futtasd: docker compose up -d --no-build"
+    echo "A CAG frissítéséhez futtasd: docker compose up -d --no-build --force-recreate pdf-prep cag-api"
 fi
 
 if ((failed > 0)); then

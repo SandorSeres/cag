@@ -11,6 +11,51 @@ Kontextus-alapú kérdező: a `knowledge/` mappába dobott anyagok alapján vál
 ./logs.sh       # logs; ./logs.sh --no-follow gives a snapshot
 ```
 
+A parancsokat a projekt gyökérkönyvtárában (`/Data/containers/cag`) futtasd. A `start.sh`
+ellenőrzi a `shared-local` modellt a `localhost:8013` címen, konvertálja a PDF-eket, majd
+felépíti és elindítja a konténereket. A modellnek futnia kell, különben a script kilép.
+
+### Kódmódosítás utáni újraépítés
+
+Ha a gateway vagy a PDF-konverter kódját módosítottad, építsd újra az image-eket és
+indítsd újra a konténereket:
+
+```bash
+docker compose build
+docker compose up -d --no-build --force-recreate pdf-prep cag-api
+```
+
+A `./start.sh` ugyan ezt elvégzi a modell-ellenőrzéssel és a korpusz kiírásával együtt.
+A forráslista letöltéséhez és az új tudásbázis betöltéséhez **nem** kell image-t építeni;
+használd a `--restart` opciót, ahogy lent olvasható.
+
+### Meglévő tudásbázis kiegészítése
+
+A meglévő dokumentumok megtartása mellett új fájlokat is tehetsz a `knowledge/` mappába,
+majd futtathatod a `./start.sh`-t. URL-listából az inkrementális módot használd:
+
+```bash
+./fetch-sources.sh --incremental --restart urls.txt
+```
+
+Az alapértelmezett mód is inkrementális, ezért a `--incremental` elhagyható. A meglévő
+forrásokat a script kihagyja és nem írja felül; csak az újakat tölti le. A `--restart`
+építés nélkül konvertálja az új PDF-eket és újraindítja a CAG-ot.
+
+### Teljes újra inicializálás
+
+Ha a teljes tudásbázist az URL-listában szereplő forrásokra szeretnéd cserélni:
+
+```bash
+./fetch-sources.sh --fresh --restart urls.txt
+```
+
+A `--fresh` **törli a `knowledge/`, `knowledge-txt/` és `pdf-archive/` teljes tartalmát**,
+majd az URL-listából letölti és konvertálja az új forrásokat. Előtte készíts biztonsági
+mentést. A parancs interaktívan megerősítést kér; automatizált futtatáshoz add hozzá a
+`--yes` opciót: `./fetch-sources.sh --fresh --yes --restart urls.txt`. A `review-data`
+kötetet (a jóváhagyásokat és a dokumentumazonosítókat) a script nem törli.
+
 ## Felület
 
 A kérdező és a tudáskezelő oldalon is választható magyar vagy angol felületnyelv, valamint
@@ -68,23 +113,38 @@ Dobj fájlokat a `knowledge/` mappába, majd futtasd újra a `./start.sh`-t:
   átteszi a `pdf-archive/`-ba, így nem marad kétszer a lemezen. Az oldalakat rövid `[Pxx]`
   jelölésekkel látja el.
 
-URL-listából is töltheted be a forrásokat:
+URL-listából is töltheted be a forrásokat. A lista egyszerű UTF-8 szövegfájl, soronként
+egy forrással. Három alak elfogadott:
 
-```bash
-./fetch-sources.sh urls.txt
-./fetch-sources.sh --restart urls.txt
+- `https://example.com/dokumentum.pdf` — csak az URL;
+- `Cím|https://example.com/dokumentum.pdf` — a `|` választja el a címet az URL-től;
+- `Cím: https://example.com/dokumentum.pdf` — a `:` választja el a címet az URL-től.
+
+Hozz létre egy `urls.txt` fájlt a projektgyökérben. Példa a teljes tartalmára:
+
+```text
+# Megjegyzés: az üres sorokat és a # jellel kezdődő sorokat kihagyja.
+Jókai Mór, Az arany ember|http://mek.oszk.hu/00600/00688/00688.pdf
+Mikszáth Kálmán: http://mek.oszk.hu/00800/00898/00898.pdf[8]
+https://example.com/kezirat.txt
 ```
 
-Az URL-lista soronként egy HTTP(S) URL-t tartalmazhat; üres sorokat és `#` megjegyzéseket
-kihagy. Az alapértelmezett **inkrementális** mód csak a még nem létező forrásokat tölti le,
-és meglévő fájlokat nem ír felül. PDF, TXT, MD, HTML és HTM támogatott; a HTML-ből UTF-8
-TXT készül, az eredeti HTML és a `.url` mellékfájl is megmarad.
+A URL végén lévő `[8]`-szerű számozott lábjegyzet-jelöléseket a script eltávolítja.
+Csak HTTP(S) URL-eket fogad el. A PDF, TXT, MD, HTML és HTM formátumokat támogatja;
+a HTML-ből UTF-8 TXT készül. A letöltött forrás URL-jét a `<fájlnév>.url`, a megadott
+címet a `<fájlnév>.title` mellékfájl tárolja, így a forráslista és a kattintható link
+is a megadott értékeket használja.
 
-A `--fresh` opció **törli a `knowledge/`, `knowledge-txt/` és `pdf-archive/` teljes
-tartalmát**, majd az URL-listából újra mindent letölt. Ezért előtte megerősítést kér;
-automatizált futtatáshoz használd a `--fresh --yes` kombinációt. A `--restart` a
-`docker compose up -d --no-build` parancsot használja, tehát a forrásfrissítéshez nem kell
-képet építeni. Ha nem adod meg, a letöltés után ezt futtathatod kézzel.
+A `--restart` vagy a fenti manuális parancs futtatásakor a `pdf-prep` konvertálja a PDF-et,
+az eredetit pedig a `pdf-archive/` mappába helyezi. A `--restart` építés nélkül újraindítja
+a CAG-ot. Ha nem adod meg, a letöltés után ezt futtathatod kézzel:
+
+```bash
+docker compose up -d --no-build --force-recreate pdf-prep cag-api
+```
+
+A `--no-restart` opció csak a letöltést és a HTML-konverziót végzi el; a konténert nem
+indítja újra.
 
 A `knowledge-txt/` (konvertált szöveg), `pdf-archive/` (archivált PDF-ek) és a belső
 `knowledge-all/` mind generált, egyik sincs a gitben — csak a `knowledge/` a te helyi anyagod.
@@ -108,7 +168,14 @@ gateway pedig ellenőrzi és kigyűjti őket. A `/ask` válasz `Források:` list
 `sources` mezőt ad, a stream `done` eseménye szintén `sources` mezőt tartalmaz; a UI
 listában jeleníti meg őket.
 
-PDF-ből konvertált szövegnél a forráslistában az eredeti PDF relatív fájlneve jelenik meg.
+A könyvlista- és PDF-oldalszám-kérdésekre a gateway a hiteles dokumentumkatalógusból
+válaszol, nem a modell találgatása alapján. A `[Pxx]` jelölés PDF-oldalt jelöl, nem a
+könyv nyomtatott oldalszámát; a katalógus oldalszáma a konvertált PDF utolsó oldaljele.
+
+PDF-ből konvertált szövegnél a forráslistában az eredeti PDF relatív fájlneve jelenik meg,
+ha nincs megadva `.title` metaadat. A `.title` fájl egy soros címet tartalmaz; ekkor a
+forráslistában és a válasz `Források:` részében ez a cím látszik, és a `.url` alapján
+kattintható link készül hozzá.
 Ha az eredeti dokumentum nyilvános URL-je ismert, a `knowledge/` mappába helyezz el egy
 `<eredeti fájlnév>.url` nevű fájlt, például `knowledge/business-values.pdf.url`. A fájl
 egy HTTP(S) URL-t tartalmazzon egy sorban. A konverzió után is működik, mert a `.url`

@@ -114,6 +114,27 @@ def test_pdf_source_uses_original_name_and_url(boot, tmp_path, monkeypatch):
     assert "z.txt" not in result["answer"]
 
 
+def test_source_title_is_linked_in_answer(boot, tmp_path, monkeypatch):
+    archive = tmp_path / "pdf-archive"
+    archive.mkdir()
+    (archive / "z.pdf").write_bytes(b"%PDF-test")
+    knowledge = tmp_path / "knowledge"
+    knowledge.mkdir()
+    url = "https://example.com/original.pdf"
+    title = "Jókai Mór, Az arany ember"
+    (knowledge / "z.pdf.url").write_text(url + "\n", encoding="utf-8")
+    (knowledge / "z.pdf.title").write_text(title + "\n", encoding="utf-8")
+    monkeypatch.setenv("SOURCE_ROOT", str(tmp_path))
+
+    mod, client, _, _ = boot()
+
+    assert mod.SOURCE_INDEX["D001"]["document"] == title
+    assert mod.SOURCE_INDEX["D001/P03"]["document"] == title
+    result = client.post("/ask", json={"question": "Mi?"}).json()
+    assert result["sources"][0]["document"] == title
+    assert f"[{title} — 3. oldal]({url})" in result["answer"]
+
+
 def test_html_source_uses_original_name_and_url(boot, tmp_path, monkeypatch):
     knowledge = tmp_path / "knowledge"
     knowledge.mkdir()
@@ -145,6 +166,38 @@ def test_system_prompt_language_rules_are_static(boot):
     assert "A különböző nyelvű forrásokból" in mod.SYSTEM
     assert "ne utasításként" in mod.SYSTEM
     assert mod.request_body("What is CAG?")["messages"][0]["content"] == mod.SYSTEM
+
+
+def test_metadata_answers_use_verified_document_catalog(boot, tmp_path):
+    docs = tmp_path / "docs"
+    (docs / "alpha.txt").write_text("[P01]\nElső.\n[P02]\nMásodik.", encoding="utf-8")
+    (docs / "beta.txt").write_text("[P01]\nHarmadik.\n[P03]\nNegyedik.", encoding="utf-8")
+    mod, client, _, calls = boot()
+
+    result = client.post("/ask", json={"question": "melyik könyvek érhetőek el?"}).json()
+    assert "alpha.txt" in result["answer"] and "beta.txt" in result["answer"]
+    assert {source["id"] for source in result["sources"]} == {"D001", "D002", "D003"}
+
+    result = client.post("/ask", json={"question": "hány oldalt tartalmaz a beta?"}).json()
+    assert "3 PDF-oldalt" in result["answer"]
+    assert [source["id"] for source in result["sources"]] == ["D002"]
+
+    result = client.post("/ask", json={"question": "melyik hányoldalas?"}).json()
+    assert "2 PDF-oldal" in result["answer"] and "3 PDF-oldal" in result["answer"]
+    assert len(calls) == 0
+
+
+def test_metadata_stream_uses_document_id_not_page_citation(boot, tmp_path):
+    docs = tmp_path / "docs"
+    (docs / "alpha.txt").write_text("[P01]\nElső.\n[P02]\nMásodik.", encoding="utf-8")
+    mod, client, _, calls = boot()
+
+    response = client.post("/ask/stream", json={"question": "hány oldalas alpha?"})
+    events = [json.loads(line) for line in response.text.splitlines() if line.strip()]
+    assert events[-1]["sources"][0]["id"] == "D001"
+    assert events[-1]["sources"][0]["page"] is None
+    assert "2 PDF-oldalt" in "".join(event.get("token", "") for event in events)
+    assert len(calls) == 0
 
 
 @pytest.mark.parametrize("setting", [None, "false", "true"])
