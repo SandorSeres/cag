@@ -10,6 +10,10 @@ import pytest
 from fastapi.testclient import TestClient
 
 
+class CallList(list):
+    pass
+
+
 @pytest.fixture
 def boot(tmp_path, monkeypatch):
     docs = tmp_path / "docs"
@@ -27,14 +31,16 @@ def boot(tmp_path, monkeypatch):
 
     def restart():
         sys.modules.pop("app", None)
-        calls = []
+        calls = CallList()
+        answers = {"value": "Példa [M0001] [D001/P03] [M0001] [M9999]"}
+        calls.answers = answers
 
         def llm(req):
             body = json.loads(req.content)
             body["_test_session_id"] = req.headers.get("x-session-id")
             body["_test_pin"] = req.headers.get("x-session-conversations")
             calls.append(body)
-            answer = "Példa [M0001] [D001/P03] [M0001] [M9999]"
+            answer = answers["value"]
             if calls[-1].get("stream"):
                 chunk = {"choices": [{"delta": {"content": answer}, "finish_reason": "stop"}]}
                 return httpx.Response(200, text="data: " + json.dumps(chunk) + "\n\ndata: [DONE]\n")
@@ -112,6 +118,90 @@ def test_pdf_source_uses_original_name_and_url(boot, tmp_path, monkeypatch):
     assert result["sources"][0]["document"] == "z.pdf"
     assert url in result["answer"]
     assert "z.txt" not in result["answer"]
+
+
+def test_consecutive_pages_are_grouped_in_answer_and_sources(boot, tmp_path):
+    docs = tmp_path / "docs"
+    (docs / "alpha.txt").write_text(
+        "".join(f"[P{number:02d}]\nOldal {number}.\n" for number in range(1, 6)),
+        encoding="utf-8")
+    mod, client, _, calls = boot()
+    calls.answers["value"] = (
+        "Összegzés [D001/P02] [D001/P03] [D001/P04].")
+
+    result = client.post("/ask", json={"question": "Mi?"}).json()
+
+    assert "[D001/2-4]" in result["answer"]
+    assert "[D001/P02]" not in result["answer"]
+    assert [source["id"] for source in result["sources"]] == ["D001/2-4"]
+    assert result["sources"][0]["page_start"] == 2
+    assert result["sources"][0]["page_end"] == 4
+    assert "2–4. oldal" in result["answer"]
+
+
+def test_page_gaps_split_ranges_and_documents_keep_order(boot, tmp_path):
+    docs = tmp_path / "docs"
+    (docs / "alpha.txt").write_text(
+        "".join(f"[P{number:02d}]\nOldal {number}.\n" for number in (1, 2, 4, 5, 7)),
+        encoding="utf-8")
+    (docs / "beta.txt").write_text("[P01]\nBeta.\n", encoding="utf-8")
+    mod, client, _, calls = boot()
+    calls.answers["value"] = (
+        "[D001/P01] [D001/P02] [D001/P04] [D001/P05] [D001/P07] "
+        "[D002/P01] [D001/P01]")
+
+    result = client.post("/ask", json={"question": "Mi?"}).json()
+
+    assert "[D001/1-2] [D001/4-5] [D001/P07]" in result["answer"]
+    assert [source["id"] for source in result["sources"]] == [
+        "D001/1-2", "D001/4-5", "D001/P07", "D002/P01"]
+
+
+def test_existing_ranges_are_normalized_and_invalid_pages_are_ignored(boot, tmp_path):
+    docs = tmp_path / "docs"
+    (docs / "alpha.txt").write_text(
+        "[P01]\nEgy.\n[P02]\nKettő.\n[P04]\nNégy.\n", encoding="utf-8")
+    mod, _, _, _ = boot()
+
+    answer, sources = mod.normalized_citations(
+        "[D001/P01-P02] [D001/02-04] [D001/P99] [D999/P01]")
+
+    assert answer == "[D001/1-2] [D001/P04] [D001/P99] [D999/P01]"
+    assert [source["id"] for source in sources] == ["D001/1-2", "D001/P04"]
+    assert mod.normalized_citations(answer)[0] == answer
+
+
+def test_unicode_ranges_and_model_source_section_are_replaced(boot, tmp_path):
+    docs = tmp_path / "docs"
+    (docs / "alpha.txt").write_text(
+        "[P01]\nEgy.\n[P02]\nKettő.\n[P04]\nNégy.\n", encoding="utf-8")
+    mod, _, _, _ = boot()
+    raw = ("Összegzés [D001/P01–P02, D001/P04].\n\n"
+           "**Források:** [D001] alpha.txt")
+
+    answer, sources = mod.answer_with_sources(raw)
+
+    assert "Összegzés [D001/1-2] [D001/P04]." in answer
+    assert answer.count("Források:") == 1
+    assert "[D001] alpha.txt" in answer
+    assert [source["id"] for source in sources] == ["D001", "D001/1-2", "D001/P04"]
+
+
+def test_stream_done_contains_normalized_answer_and_sources(boot, tmp_path):
+    docs = tmp_path / "docs"
+    (docs / "alpha.txt").write_text(
+        "[P01]\nEgy.\n[P02]\nKettő.\n[P03]\nHárom.\n", encoding="utf-8")
+    mod, client, _, calls = boot()
+    calls.answers["value"] = "Összegzés [D001/P01] [D001/P02] [D001/P03]."
+
+    response = client.post("/ask/stream", json={"question": "Mi?"})
+    events = [json.loads(line) for line in response.text.splitlines() if line.strip()]
+
+    assert "Összegzés [D001/1-3]." in events[-1]["answer"]
+    assert "Források:\n- [D001/1-3] alpha.txt — 1–3. oldal" in events[-1]["answer"]
+    assert [source["id"] for source in events[-1]["sources"]] == ["D001/1-3"]
+    assert "".join(event.get("token", "") for event in events).endswith(
+        "[D001/P01] [D001/P02] [D001/P03].")
 
 
 def test_source_title_is_linked_in_answer(boot, tmp_path, monkeypatch):

@@ -53,7 +53,12 @@ elif MERGE_SOURCES:
     print(f"FIGYELEM: merge szkript nem talalhato: {MERGE}", file=sys.stderr)
 
 PAGE_MARKER = re.compile(r"\[P(\d+)\]")
-CITATION = re.compile(r"\[(D\d+|M\d+)(?:/P(\d+))?\]")
+CITATION = re.compile(
+    r"\[(?P<body>(?:D\d+|M\d+)(?:/[^\]\n]+)?)\]")
+CITATION_PART = re.compile(
+    r"(?P<doc_id>D\d+|M\d+)(?:/(?:P(?P<page>\d+)(?:[-–—]P?(?P<range_end>\d+))?|"
+    r"(?P<compact_start>\d+)[-–—](?P<compact_end>\d+)))?")
+SOURCE_SECTION = re.compile(r"(?:\*\*)?Források:(?:\*\*)?", re.IGNORECASE)
 
 
 REVIEW_DIR = os.getenv("REVIEW_DIR")
@@ -149,28 +154,187 @@ def load_knowledge(with_sources=False, versions=None):
     return (prompt, sources) if with_sources else prompt
 
 
-def extract_sources(answer):
+def page_ranges(pages):
+    ranges = []
+    for page in sorted(pages):
+        if ranges and page == ranges[-1][1] + 1:
+            ranges[-1][1] = page
+        else:
+            ranges.append([page, page])
+    return ranges
+
+
+def range_source(document, doc_id, start, end):
+    source = dict(document)
+    source["id"] = f"{doc_id}/{start}-{end}"
+    source["page"] = None
+    source["page_start"] = start
+    source["page_end"] = end
+    return source
+
+
+def parsed_citations(answer):
+    parsed = []
+    for match in CITATION.finditer(answer):
+        parts = []
+        for part in re.split(r"\s*[,;]\s*", match.group("body")):
+            part_match = CITATION_PART.fullmatch(part.strip())
+            if part_match is None:
+                parts = []
+                break
+            values = part_match.groupdict()
+            doc_id = values["doc_id"]
+            page = values["page"]
+            if page is not None:
+                start, end = int(page), int(values["range_end"] or page)
+            elif values["compact_start"] is not None:
+                start = int(values["compact_start"])
+                end = int(values["compact_end"])
+            else:
+                start = end = None
+            if start is not None and (start > end or end - start > 10000):
+                parts = []
+                break
+            if start is None:
+                valid = doc_id in SOURCE_INDEX
+                pages = []
+            else:
+                pages = [number for number in range(start, end + 1)
+                         if f"{doc_id}/P{number:02d}" in SOURCE_INDEX]
+                valid = bool(pages)
+            parts.append({"doc_id": doc_id, "valid": valid, "start": start,
+                          "end": end, "pages": pages})
+        parsed.append({"match": match, "parts": parts,
+                       "valid": bool(parts) and all(part["valid"] for part in parts)})
+    return parsed
+
+
+def citation_text(doc_id, start, end):
+    if start == end:
+        return f"[{doc_id}/P{start:02d}]"
+    return f"[{doc_id}/{start}-{end}]"
+
+
+def parts_text(parts):
+    documents = {}
+    order = []
+    for part in parts:
+        doc_id = part["doc_id"]
+        if doc_id not in documents:
+            documents[doc_id] = {"whole": False, "pages": set()}
+            order.append(doc_id)
+        if part["start"] is None:
+            documents[doc_id]["whole"] = True
+        else:
+            documents[doc_id]["pages"].update(part["pages"])
+    citations = []
+    for doc_id in order:
+        group = documents[doc_id]
+        if group["whole"]:
+            citations.append(f"[{doc_id}]")
+        citations.extend(citation_text(doc_id, start, end)
+                         for start, end in page_ranges(group["pages"]))
+    return " ".join(citations)
+
+
+def normalized_citations(answer):
+    parsed = parsed_citations(answer)
+    documents = {}
+    order = []
+    for entry in parsed:
+        if not entry["valid"]:
+            continue
+        for part in entry["parts"]:
+            doc_id = part["doc_id"]
+            if doc_id not in documents:
+                documents[doc_id] = {"whole": False, "pages": set()}
+                order.append(doc_id)
+            if part["start"] is None:
+                documents[doc_id]["whole"] = True
+            else:
+                documents[doc_id]["pages"].update(part["pages"])
+
     sources = []
     seen = set()
-    for match in CITATION.finditer(answer):
-        doc_id, page = match.groups()
-        source_id = doc_id if page is None else f"{doc_id}/P{int(page):02d}"
-        source = SOURCE_INDEX.get(source_id)
-        if source is None or source_id in seen:
+    for doc_id in order:
+        group = documents[doc_id]
+        if group["whole"]:
+            sources.append(SOURCE_INDEX[doc_id])
+            seen.add(doc_id)
+        for start, end in page_ranges(group["pages"]):
+            if start == end:
+                source = SOURCE_INDEX[f"{doc_id}/P{start:02d}"]
+            else:
+                source = range_source(SOURCE_INDEX[doc_id], doc_id, start, end)
+            if source["id"] not in seen:
+                sources.append(source)
+                seen.add(source["id"])
+
+    replacements = []
+    index = 0
+    while index < len(parsed):
+        entry = parsed[index]
+        if not entry["valid"]:
+            index += 1
             continue
-        seen.add(source_id)
-        sources.append(source)
-    return sources
+        match = entry["match"]
+        run = [entry]
+        next_index = index + 1
+        while next_index < len(parsed):
+            following = parsed[next_index]
+            between = answer[run[-1]["match"].end():following["match"].start()]
+            if (not following["valid"] or between.strip() or
+                    any(part["start"] is None for part in run[-1]["parts"] + following["parts"]) or
+                    any(part["doc_id"] != run[0]["parts"][0]["doc_id"]
+                        for part in run[-1]["parts"] + following["parts"])):
+                break
+            run.append(following)
+            next_index += 1
+        parts = [part for item in run for part in item["parts"]]
+        if len(run) > 1 or len(parts) > 1:
+            pages = set()
+            for citation in parts:
+                pages.update(citation["pages"])
+            same_document = all(part["doc_id"] == parts[0]["doc_id"] for part in parts)
+            if same_document and all(part["start"] is not None for part in parts):
+                text = " ".join(citation_text(parts[0]["doc_id"], start, end)
+                                for start, end in page_ranges(pages))
+            else:
+                text = parts_text(parts)
+            replacements.append((run[0]["match"].start(), run[-1]["match"].end(), text))
+            index = next_index
+        else:
+            text = parts_text(entry["parts"])
+            if text != match.group(0):
+                replacements.append((match.start(), match.end(), text))
+            index += 1
+
+    normalized = answer
+    for start, end, text in reversed(replacements):
+        normalized = normalized[:start] + text + normalized[end:]
+    return normalized, sources
+
+
+def extract_sources(answer):
+    return normalized_citations(answer)[1]
 
 
 def answer_with_sources(answer):
-    sources = extract_sources(answer)
+    answer, sources = normalized_citations(answer)
     if not sources:
         return answer, sources
+    source_sections = list(SOURCE_SECTION.finditer(answer))
+    if source_sections:
+        source_section = source_sections[-1]
+        remainder = answer[source_section.end():]
+        if not remainder.strip() or re.search(r"\[(?:D\d+|M\d+)", remainder):
+            answer = answer[:source_section.start()].rstrip()
     lines = []
     for source in sources:
         label = source["document"]
-        if source["page"] is not None:
+        if source.get("page_start") is not None:
+            label += f" — {source['page_start']}–{source['page_end']}. oldal"
+        elif source["page"] is not None:
             label += f" — {source['page']}. oldal"
         if source.get("url"):
             label = f"[{label}]({source['url']})"
@@ -504,14 +668,15 @@ async def ask_stream(q: Q):
     """
     metadata = metadata_response(q.question)
     if metadata is not None:
-        raw_answer, _, sources = metadata
+        raw_answer, answer, sources = metadata
 
         async def metadata_events():
             yield _json.dumps({"started": True}) + "\n"
             yield _json.dumps({"token": raw_answer}) + "\n"
             yield _json.dumps({"usage": {"prompt_tokens": 0, "completion_tokens": 0,
                                          "total_tokens": 0}}) + "\n"
-            yield _json.dumps({"done": True, "finish_reason": "stop", "sources": sources,
+            yield _json.dumps({"done": True, "finish_reason": "stop",
+                               "answer": answer, "sources": sources,
                                "knowledge": knowledge_payload()}) + "\n"
 
         return StreamingResponse(metadata_events(), media_type="application/x-ndjson")
@@ -554,9 +719,9 @@ async def ask_stream(q: Q):
                 usage = chunk.get("usage") or choice.get("usage")
                 if usage:
                     yield _json.dumps({"usage": usage}) + "\n"
-            sources = extract_sources("".join(answer_parts))
+            answer, sources = answer_with_sources("".join(answer_parts))
             yield _json.dumps({"done": True, "finish_reason": finish,
-                               "sources": sources,
+                               "answer": answer, "sources": sources,
                                "knowledge": knowledge_payload()}) + "\n"
 
     return StreamingResponse(events(), media_type="application/x-ndjson")

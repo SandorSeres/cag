@@ -246,7 +246,14 @@ function showSources(answer, sources) {
     } else {
       item.append(document.createTextNode(`[${source.id}] ${source.document}`));
     }
-    if (source.page !== null && source.page !== undefined) {
+    if (source.page_start !== null && source.page_start !== undefined) {
+      const pages = document.createElement('span');
+      setTranslatedText(pages, 'source.pageRange', {
+        start: source.page_start,
+        end: source.page_end
+      });
+      item.append(pages);
+    } else if (source.page !== null && source.page !== undefined) {
       const page = document.createElement('span');
       setTranslatedText(page, 'source.page', { page: source.page });
       item.append(page);
@@ -366,6 +373,12 @@ document.getElementById('f').addEventListener('submit', async event => {
         }
         if (eventData.usage) usage = eventData.usage;
         if (eventData.done) {
+          if (eventData.answer !== undefined) {
+            const sourceListStart = eventData.answer.lastIndexOf('\n\nForrások:');
+            answerText.textContent = sourceListStart === -1
+              ? eventData.answer : eventData.answer.slice(0, sourceListStart);
+            answerChars = characterCount(answerText.textContent);
+          }
           showSources(answer, eventData.sources);
           suggest(answer, question, answerText.textContent);
           clearInterval(timer);

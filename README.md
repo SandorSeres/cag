@@ -156,7 +156,7 @@ Friss clone ezért üres tudásanyaggal indul.
 | --- | --- |
 | `GET /` | chat UI (helyi közvetlen elérés; publikusan a Secure Login gatewayen keresztül) |
 | `POST /ask` | `answer`, `sources`, `finish_reason`, `usage`, `knowledge` |
-| `POST /ask/stream` | NDJSON: soronként egy JSON (`token`, `usage`, `done`, `sources`) |
+| `POST /ask/stream` | NDJSON: soronként egy JSON (`token`, `usage`, `done`, `answer`, `sources`) |
 | `GET /knowledge` | corpus mérete a korláthoz képest (`too_large`, `overflow_tokens`) |
 
 ## Forrásmegjelölés
@@ -166,7 +166,14 @@ A gateway minden dokumentumhoz stabil `[Dxxx]` azonosítót rendel. A PDF-oldala
 `[Dxxx]` hivatkozás érhető el. A modell a hivatkozásokat a válaszában használja, a
 gateway pedig ellenőrzi és kigyűjti őket. A `/ask` válasz `Források:` listát és
 `sources` mezőt ad, a stream `done` eseménye szintén `sources` mezőt tartalmaz; a UI
-listában jeleníti meg őket.
+listában jeleníti meg őket. A stream `done.answer` mezője is tartalmazza a `Források:`
+blokkot, a modell saját forrásrészét pedig a gateway hitelesített listára cseréli.
+
+Az azonos dokumentum egymás utáni oldalait a gateway összevonja: például
+`[D013/P114] [D013/P115] ... [D013/P134]` helyett `[D013/114-134]` jelenik meg.
+Ha hiányzik egy oldal, a tartományokat külön jelöli, például
+`[D013/114-115] [D013/P117]`. A stream `done` eseménye a normalizált `answer`
+mezőt is adja, így a felület a végleges, összevont hivatkozásokat mutatja.
 
 A könyvlista- és PDF-oldalszám-kérdésekre a gateway a hiteles dokumentumkatalógusból
 válaszol, nem a modell találgatása alapján. A `[Pxx]` jelölés PDF-oldalt jelöl, nem a
