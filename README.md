@@ -157,7 +157,12 @@ Friss clone ezért üres tudásanyaggal indul.
 | `GET /` | chat UI (helyi közvetlen elérés; publikusan a Secure Login gatewayen keresztül) |
 | `POST /ask` | `answer`, `sources`, `finish_reason`, `usage`, `knowledge` |
 | `POST /ask/stream` | NDJSON: soronként egy JSON (`token`, `usage`, `done`, `answer`, `sources`) |
+| `POST /answer/export` | PDF vagy DOCX a megadott `answer` Markdown szövegből; JSON mezők: `answer`, `format` (`pdf` vagy `docx`) |
 | `GET /knowledge` | corpus mérete a korláthoz képest (`too_large`, `overflow_tokens`) |
+
+A chat felületen minden befejezett válasz alatt **PDF letöltése** és **DOCX letöltése**
+gomb jelenik meg. A letöltés a végleges, forráslistát is tartalmazó választ exportálja;
+a szerveren nem keletkezik mentett válaszfájl.
 
 ### Beszélgetés memória
 

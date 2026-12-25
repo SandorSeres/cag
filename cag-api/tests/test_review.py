@@ -673,6 +673,27 @@ def test_shared_stream_queue_and_release(boot, monkeypatch):
     asyncio.run(exercise())
 
 
+def test_answer_export_endpoint(boot):
+    _, client, _, _ = boot()
+    answer = "# Árvíztűrő válasz\n\nForrások:\n- [D001] Teszt forrás"
+    with client:
+        pdf = client.post("/answer/export", json={"answer": answer, "format": "pdf"})
+        assert pdf.status_code == 200
+        assert pdf.content.startswith(b"%PDF")
+        assert pdf.headers["content-type"].startswith("application/pdf")
+        assert "cag-valasz.pdf" in pdf.headers["content-disposition"]
+
+        docx = client.post("/answer/export", json={"answer": answer, "format": "docx"})
+        assert docx.status_code == 200
+        assert docx.content.startswith(b"PK")
+        assert docx.headers["content-type"].startswith(
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+        assert "cag-valasz.docx" in docx.headers["content-disposition"]
+
+        assert client.post("/answer/export", json={"answer": answer, "format": "html"}).status_code == 422
+        assert client.post("/answer/export", json={"answer": " ", "format": "pdf"}).status_code == 422
+
+
 PAGE_QUESTION = "Hány oldalas a Fekete gyémántok című könyv a betöltött dokumentum szerint?"
 CONTENT_QUESTION = (
     "Mi az utolsó öt fejezet címe? Melyik az utolsó elérhető oldal, és mi az utolsó "

@@ -10,12 +10,14 @@ import uuid
 from collections import OrderedDict
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Literal
 from urllib.parse import urlparse
 
 import tiktoken
 from review import Review, document_ids
-from fastapi.responses import FileResponse, StreamingResponse
-from fastapi import FastAPI
+from output_export import render_markdown
+from fastapi.responses import FileResponse, Response, StreamingResponse
+from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
 LLM = os.environ["LLM_URL"]
@@ -662,6 +664,11 @@ class Q(BaseModel):
     conversation_id: str | None = Field(default=None, min_length=1, max_length=128)
 
 
+class AnswerExport(BaseModel):
+    answer: str = Field(min_length=1, max_length=200000)
+    format: Literal["pdf", "docx"]
+
+
 MEMORY_PAIRS = 3
 MEMORY_CONVERSATIONS = 128
 CONVERSATION_MEMORY = OrderedDict()
@@ -837,3 +844,16 @@ async def ask_endpoint(q: Q):
             "usage": d["usage"],
             # Include limits in every response, not only on GET.
             "knowledge": knowledge_payload()}
+
+
+@app.post("/answer/export")
+async def export_answer(payload: AnswerExport):
+    try:
+        content = render_markdown(payload.answer, payload.format)
+    except (ValueError, RuntimeError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    media_type = ("application/pdf" if payload.format == "pdf" else
+                  "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+    filename = f"cag-valasz.{payload.format}"
+    return Response(content, media_type=media_type,
+                    headers={"Content-Disposition": f'attachment; filename="{filename}"'})

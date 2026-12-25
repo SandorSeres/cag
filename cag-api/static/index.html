@@ -25,6 +25,8 @@
   .meta { color:var(--dim); font-size:12px; margin-top:6px; }
   .source-list { margin:4px 0 0; padding-left:20px; }
   .source-list li { margin:2px 0; }
+  .export-actions { display:flex; gap:8px; margin-top:8px; flex-wrap:wrap; }
+  .export-actions button { padding:6px 12px; font-size:13px; }
   .warn { color:var(--warn); }
   .thinking { margin:0 0 8px; border:1px solid var(--line); border-radius:8px; }
   .thinking summary { cursor:pointer; color:var(--dim); font-size:13px; padding:6px 8px; }
@@ -271,6 +273,53 @@ function showSources(answer, sources) {
   answer.appendChild(container);
 }
 
+async function downloadAnswer(answer, format) {
+  const response = await fetch('/answer/export', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ answer, format })
+  });
+  if (!response.ok) {
+    let message = 'HTTP ' + response.status;
+    try {
+      const error = await response.json();
+      if (error.detail) message = error.detail;
+    } catch (_) {}
+    throw new Error(message);
+  }
+  const url = URL.createObjectURL(await response.blob());
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `cag-valasz.${format}`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function showExports(answer, text) {
+  if (!text || !text.trim()) return;
+  const container = document.createElement('div');
+  container.className = 'export-actions';
+  for (const format of ['pdf', 'docx']) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    setTranslatedText(button, `export.${format}`);
+    button.onclick = async () => {
+      button.disabled = true;
+      try {
+        await downloadAnswer(text, format);
+      } catch (error) {
+        note(answer, 'export.failed', true, { message: error.message });
+      } finally {
+        button.disabled = false;
+      }
+    };
+    container.append(button);
+  }
+  answer.append(container);
+}
+
 function characterCount(text) {
   return Array.from(text).length;
 }
@@ -342,8 +391,12 @@ document.getElementById('f').addEventListener('submit', async event => {
     const decoder = new TextDecoder();
     while (true) {
       const { value, done } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
+      if (done) {
+        buffer += decoder.decode();
+        buffer += '\n';
+      } else {
+        buffer += decoder.decode(value, { stream: true });
+      }
       const lines = buffer.split('\n');
       buffer = lines.pop();
       for (const line of lines) {
@@ -387,6 +440,7 @@ document.getElementById('f').addEventListener('submit', async event => {
             answerChars = characterCount(answerText.textContent);
           }
           showSources(answer, eventData.sources);
+          showExports(answer, eventData.answer);
           suggest(answer, question, answerText.textContent);
           clearInterval(timer);
           showThinkingDone();
@@ -422,6 +476,7 @@ document.getElementById('f').addEventListener('submit', async event => {
           }
         }
       }
+      if (done) break;
       window.scrollTo(0, document.body.scrollHeight);
     }
   } catch (error) {
