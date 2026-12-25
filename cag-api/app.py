@@ -727,9 +727,10 @@ async def ask(q: str, max_tokens=None, conversation_id=None):
 async def warmup():
     # max_tokens=1: the server sets the thinking budget to ~0, so warmup remains
     # a real request with the full prompt and fills the prefix cache.
-    # Before admission, a sequential FIFO pass visits each pinned session once.
-    for _ in range(SHARED_SESSIONS or 1):
-        await ask("Szia", max_tokens=1)
+    # Before admission, visit each pinned session once.
+    await asyncio.gather(*(
+        ask("Szia", max_tokens=1) for _ in range(SHARED_SESSIONS or 1)
+    ))
 
 @app.post("/ask/stream")
 async def ask_stream(q: Q):

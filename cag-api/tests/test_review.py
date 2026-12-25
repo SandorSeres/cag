@@ -634,6 +634,42 @@ def test_shared_warmup_and_requests(boot, monkeypatch, count):
         assert call["messages"][0]["content"] == mod.SYSTEM
 
 
+def test_shared_warmup_is_parallel(boot, monkeypatch):
+    monkeypatch.setenv("CAG_SHARED_SESSIONS", "2")
+    mod, _, _, _ = boot()
+
+    async def exercise():
+        entered = asyncio.Event()
+        release = asyncio.Event()
+        requests = []
+
+        async def post(*args, **kwargs):
+            requests.append(kwargs["headers"])
+            if len(requests) == 2:
+                entered.set()
+            await release.wait()
+            return httpx.Response(
+                200, json={},
+                request=httpx.Request("POST", "http://mock/v1/chat/completions")
+            )
+
+        mod.client.post = post
+        warmup = asyncio.create_task(mod.warmup())
+        try:
+            await asyncio.wait_for(entered.wait(), 1)
+            assert len(requests) == 2
+            assert not warmup.done()
+            assert {request["x-session-id"] for request in requests} == {
+                "vizsla-cag-1", "vizsla-cag-2"
+            }
+            assert all(request["x-session-conversations"] == "1" for request in requests)
+        finally:
+            release.set()
+        await asyncio.wait_for(warmup, 1)
+
+    asyncio.run(exercise())
+
+
 def test_shared_stream_queue_and_release(boot, monkeypatch):
     monkeypatch.setenv("CAG_SHARED_SESSIONS", "2")
     mod, _, _, calls = boot()

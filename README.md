@@ -255,7 +255,7 @@ a Compose két párhuzamos kérést enged át. A `CAG_CONCURRENCY` ezt felülír
 | `./start.sh --shared 4` | 4 | 4 |
 
 A `--shared N` elsőbbséget élvez a `CAG_SESSION_AFFINITY` és a `CAG_CONCURRENCY`
-értékével szemben. Induláskor a gateway sorban előmelegíti az N munkamenetet
+értékével szemben. Induláskor a gateway párhuzamosan előmelegíti az N munkamenetet
 ugyanazzal a tudásanyaggal. Mindegyik saját `x-session-id` azonosítót kap
 (`vizsla-cag-1`, `vizsla-cag-2` stb.) és `x-session-conversations: 1` fejlécet küld.
 Az `/ask` és az `/ask/stream` közösen használja a munkameneteket. Ha mind foglalt,
