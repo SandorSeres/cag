@@ -275,7 +275,7 @@ the gateway about text that exists only in the PDF.
   it override approved knowledge. Keep the original text intact. Map preparation must
   finish before warmup, and must not run per request or mutate a live prefix.
 - The navigation map is enabled by default on master. `CAG_KNOWLEDGE_MAP=0` removes it
-  from the prefix without dropping any source; offline preparation still runs.
+  from the prefix and skips its offline preparation without dropping any source or checkpoints.
   `CAG_MAP_REVISION` must be changed when the served model changes under the same ID.
   `CAG_MAP_MAX_TOKENS` caps the map in the prompt (default 20000, further limited by
   corpus size and context headroom). Run `python -m pytest -q cag-api/tests`.
@@ -342,7 +342,7 @@ and why, link issues, and include the exact `curl` invocation plus response for 
 - The 2026-12-28 three-repeat DGX Spark benchmark (66 valid LLM requests) measured 99.94%+ cache hits for both prefixes and 31.03/30.95 s median total time (base/map). The map is integrated as an optional navigation feature, not a correctness guarantee. Keep benchmark raw output local; see README for measured values and limitations.
 - Keep multi-step processing and validation orchestration outside CAG; the planned AI-Dashboard CAG skill consumes this gateway. Do not add a per-question harness or mutate the fixed prefix without explicit design approval.
 
-## Experimental semantic relation map
+## Semantic relation map (default on)
 
 - `cag-api/relation_map.py` extracts literal-evidence-anchored name mentions
   and relation candidates during knowledge preparation, not per request.
@@ -353,9 +353,14 @@ and why, link issues, and include the exact `curl` invocation plus response for 
   name strings are only navigation hints; never auto-merge unrelated entities
   or promote generated edges to authoritative D/M sources.
 - Preserve `BASE_SYSTEM`, `MAP_SYSTEM` and the final `SYSTEM` as fixed
-  byte-identical prefixes. The relation layer is optional
-  (`CAG_RELATION_MAP=0`) and bounded by `CAG_RELATION_MAX_TOKENS` (20000),
+  byte-identical prefixes. Both layers default to `1` in Compose. `CAG_KNOWLEDGE_MAP=0` and
+  `CAG_RELATION_MAP=0` independently skip preparation and rendering of their
+  layer, preserve checkpoints, and preserve the original source prefix. The
+  relation layer is bounded by `CAG_RELATION_MAX_TOKENS` (20000),
   corpus fraction and remaining context headroom.
 - `./benchmark.sh --comparison relations` compares exactly two variants
   using two preflight-verified logical sessions; existing default hierarchy
-  A/B excludes relations on both sides. Human source scoring remains required.
+  A/B excludes relations on both sides. `--comparison semantic` compares base
+  with the relation-only prefix; all comparisons require previously prepared
+  checkpoints and do not change the gateway flags. Test all four configurations.
+  Human source scoring remains required.

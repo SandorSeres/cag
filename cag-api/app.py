@@ -15,7 +15,7 @@ from urllib.parse import urlparse
 
 import tiktoken
 from review import Review, document_ids
-from knowledge_map import render as render_knowledge_map
+from knowledge_map import layer_cache_dir, render as render_knowledge_map
 from relation_map import render as render_relation_map
 from output_export import render_markdown
 from fastapi.responses import FileResponse, Response, StreamingResponse
@@ -588,11 +588,13 @@ MAP_BUDGET = min(max(0, int(os.getenv("CAG_MAP_MAX_TOKENS", "20000"))),
 if CONTEXT_LIMIT:
     MAP_BUDGET = min(MAP_BUDGET, max(0, int(CONTEXT_LIMIT * 0.90)
                                      - BASE_KNOWLEDGE_TOKENS - 256))
-map_dir = os.getenv("CAG_MAP_DIR") if os.getenv("CAG_KNOWLEDGE_MAP", "1") != "0" else None
+map_dir = layer_cache_dir("CAG_KNOWLEDGE_MAP", "CAG_MAP_DIR")
 core, tail, MAP_STATUS = render_knowledge_map(
-    MAP_DOCUMENTS, Path(map_dir) if map_dir else None,
+    MAP_DOCUMENTS, map_dir,
     os.getenv("LLM_MODEL", "shared-local"), os.getenv("CAG_MAP_REVISION", "1"),
     est_tokens, MAP_BUDGET)
+MAP_STATUS["enabled"] = map_dir is not None
+MAP_STATUS["budget_tokens"] = MAP_BUDGET if map_dir is not None else 0
 if core or tail:
     # Insert only at the trusted fixed boundary, not inside uploaded text.
     before, marker, after = SYSTEM.partition("\n\n=== TUDÁSANYAG ===\n")
@@ -606,13 +608,13 @@ RELATION_BUDGET = min(max(0, int(os.getenv("CAG_RELATION_MAX_TOKENS", "20000")))
 if CONTEXT_LIMIT:
     RELATION_BUDGET = min(RELATION_BUDGET, max(
         0, int(CONTEXT_LIMIT * 0.90) - MAP_KNOWLEDGE_TOKENS - 256))
-relation_dir = os.getenv("CAG_RELATION_DIR") if os.getenv("CAG_RELATION_MAP", "0") == "1" else None
+relation_dir = layer_cache_dir("CAG_RELATION_MAP", "CAG_RELATION_DIR")
 relation_tail, RELATION_STATUS = render_relation_map(
-    MAP_DOCUMENTS, Path(relation_dir) if relation_dir else None,
+    MAP_DOCUMENTS, relation_dir,
     os.getenv("LLM_MODEL", "shared-local"), os.getenv("CAG_MAP_REVISION", "1"),
     est_tokens, RELATION_BUDGET)
 RELATION_STATUS["enabled"] = bool(relation_dir)
-RELATION_STATUS["budget_tokens"] = RELATION_BUDGET
+RELATION_STATUS["budget_tokens"] = RELATION_BUDGET if relation_dir is not None else 0
 if relation_dir:
     print(f"relation-map: {RELATION_STATUS}", flush=True)
 SYSTEM = MAP_SYSTEM + relation_tail

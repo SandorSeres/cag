@@ -106,8 +106,8 @@ def summarize(rows, variants=("base", "map")):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--comparison", choices=("hierarchy", "relations"), default="hierarchy",
-                        help="hierarchy: base vs map; relations: map vs map+relations (two slots).")
+    parser.add_argument("--comparison", choices=("hierarchy", "relations", "semantic"), default="hierarchy",
+                        help="hierarchy: base vs map; relations: map vs map+relations; semantic: base vs relation-only (two slots).")
     parser.add_argument("--questions", type=Path)
     parser.add_argument("--output-dir", type=Path, default=Path("benchmark-results"))
     parser.add_argument("--repeats", type=int, default=3)
@@ -118,7 +118,7 @@ def main():
     if args.repeats < 1 or not 0 < args.min_cache_hit <= 1:
         parser.error("repeats must be positive and min-cache-hit must be in (0, 1]")
     question_file = args.questions or Path(__file__).with_name(
-        "benchmark-relations.json" if args.comparison == "relations" else "benchmark-questions.json")
+        "benchmark-questions.json" if args.comparison == "hierarchy" else "benchmark-relations.json")
     questions = json.loads(question_file.read_text(encoding="utf-8"))
     if (not isinstance(questions, list) or not questions
             or any(not isinstance(q, dict) or not q.get("id") or not q.get("question")
@@ -126,7 +126,20 @@ def main():
             or len({q["id"] for q in questions}) != len(questions)):
         parser.error("questions must be a non-empty list with unique id and question")
 
-    import app as cag
+    # Select only the layers needed for this isolated benchmark process.
+    # No preparation or change to the running gateway's configuration.
+    flags = {"CAG_KNOWLEDGE_MAP": "0" if args.comparison == "semantic" else "1",
+             "CAG_RELATION_MAP": "0" if args.comparison == "hierarchy" else "1"}
+    previous = {k: os.environ.get(k) for k in flags}
+    os.environ.update(flags)
+    try:
+        import app as cag
+    finally:
+        for k, v in previous.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
 
     map_system = getattr(cag, "MAP_SYSTEM", cag.SYSTEM)
     map_tokens = getattr(cag, "MAP_KNOWLEDGE_TOKENS", cag.KNOWLEDGE_TOKENS)
@@ -134,16 +147,25 @@ def main():
         prefixes = {"map": map_system, "relations": cag.SYSTEM}
         estimated = {"map": map_tokens, "relations": cag.KNOWLEDGE_TOKENS}
         if map_system == cag.BASE_SYSTEM or prefixes["map"] == prefixes["relations"]:
-            parser.error("Both maps must be active. Run ./start.sh with CAG_RELATION_MAP=1.")
+            parser.error("Both maps must be prepared. Run CAG_KNOWLEDGE_MAP=1 CAG_RELATION_MAP=1 ./start.sh.")
         coverage = cag.RELATION_STATUS
         if coverage["indexed_documents"] != coverage["documents"]:
             parser.error("Incomplete relation map coverage. Check knowledge-prep logs and retry ./start.sh.")
         sessions = {"map": "vizsla-cag-1", "relations": "vizsla-cag-2"}
+    elif args.comparison == "semantic":
+        prefixes = {"base": cag.BASE_SYSTEM, "semantic": cag.SYSTEM}
+        estimated = {"base": cag.BASE_KNOWLEDGE_TOKENS, "semantic": cag.KNOWLEDGE_TOKENS}
+        if map_system != cag.BASE_SYSTEM or prefixes["base"] == prefixes["semantic"]:
+            parser.error("Relation-only prefix unavailable. Run CAG_KNOWLEDGE_MAP=0 CAG_RELATION_MAP=1 ./start.sh.")
+        coverage = cag.RELATION_STATUS
+        if coverage["indexed_documents"] != coverage["documents"]:
+            parser.error("Incomplete relation map coverage. Check knowledge-prep logs and retry ./start.sh.")
+        sessions = {"base": "vizsla-cag-1", "semantic": "vizsla-cag-2"}
     else:
         prefixes = {"base": cag.BASE_SYSTEM, "map": map_system}
         estimated = {"base": cag.BASE_KNOWLEDGE_TOKENS, "map": map_tokens}
         if prefixes["base"] == prefixes["map"]:
-            parser.error("No active navigation map. Run ./start.sh to prepare it first.")
+            parser.error("No active navigation map. Run CAG_KNOWLEDGE_MAP=1 ./start.sh to prepare it first.")
         sessions = SESSIONS
     variants = tuple(prefixes)
     hashes = {k: hashlib.sha256(v.encode()).hexdigest() for k, v in prefixes.items()}

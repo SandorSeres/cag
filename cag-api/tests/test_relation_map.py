@@ -130,18 +130,80 @@ def test_gateway_prefix_is_optional_and_stable(tmp_path, monkeypatch):
         monkeypatch.setenv(k, v)
     async_client = httpx.AsyncClient
     monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: async_client(trust_env=False, **kw))
-    sys.modules.pop("app", None)
+    prefixes = {}
     try:
-        mod = importlib.import_module("app")
-        assert mod.SYSTEM.startswith(mod.MAP_SYSTEM)
-        assert mod.SYSTEM != mod.MAP_SYSTEM and mod.MAP_SYSTEM != mod.BASE_SYSTEM
-        assert mod.RELATION_STATUS["included_relations"] == 1
-        assert mod.request_body("a")["messages"][0]["content"] == mod.request_body("b")["messages"][0]["content"]
-        assert mod.knowledge_payload()["relation_map"]["tokens"] > 0
-        prefix = mod.MAP_SYSTEM
-        monkeypatch.setenv("CAG_RELATION_MAP", "0")
-        sys.modules.pop("app", None)
-        mod = importlib.import_module("app")
-        assert mod.SYSTEM == prefix and mod.RELATION_STATUS["tokens"] == 0
+        # Unset flags are exactly the same configuration as explicit 1/1.
+        for h, r in ((None, None), ("1", "1"), ("1", "0"), ("0", "1"), ("0", "0")):
+            for flag, value in (("CAG_KNOWLEDGE_MAP", h), ("CAG_RELATION_MAP", r)):
+                if value is None:
+                    monkeypatch.delenv(flag, raising=False)
+                else:
+                    monkeypatch.setenv(flag, value)
+            sys.modules.pop("app", None)
+            mod = importlib.import_module("app")
+            enabled_h, enabled_r = h != "0", r != "0"
+            prefixes[(h, r)] = (mod.BASE_SYSTEM, mod.MAP_SYSTEM, mod.SYSTEM)
+            status = mod.knowledge_payload()
+            assert status["knowledge_map"]["enabled"] == enabled_h
+            assert status["relation_map"]["enabled"] == enabled_r
+            assert (status["knowledge_map"]["tokens"] > 0) == enabled_h
+            assert (status["relation_map"]["tokens"] > 0) == enabled_r
+            assert (mod.MAP_SYSTEM != mod.BASE_SYSTEM) == enabled_h
+            assert (mod.SYSTEM != mod.MAP_SYSTEM) == enabled_r
+            assert mod.SYSTEM.startswith(mod.MAP_SYSTEM)
+            assert mod.request_body("a")["messages"][0]["content"] == mod.request_body("b")["messages"][0]["content"]
+            assert "Éva neve itt Evelina." in mod.BASE_SYSTEM
+        assert prefixes[(None, None)] == prefixes[("1", "1")]
+        assert len({item[2] for key, item in prefixes.items() if key != (None, None)}) == 4
+        assert len({item[0] for item in prefixes.values()}) == 1
+        assert prefixes[("1", "0")][2] == prefixes[("1", "1")][1]
     finally:
         sys.modules.pop("app", None)
+
+
+@pytest.mark.parametrize("h,r", [(None, None), ("1", "1"), ("1", "0"), ("0", "1"), ("0", "0")])
+def test_preparation_independent_flags(tmp_path, monkeypatch, h, r):
+    root, maps, links = tmp_path / "source", tmp_path / "maps", tmp_path / "links"
+    root.mkdir()
+    (root / "a.txt").write_text("[P03]\nÉva neve itt Evelina.", encoding="utf-8")
+    calls = []
+    def extract_map(*args):
+        calls.append("hierarchy")
+        return {"topics": ["Éva"], "summary": "Névváltozat."}
+    def extract_relations(*args):
+        calls.append("relations")
+        return {"mentions": [], "relations": [["Éva", "névváltozat", "Evelina", "Éva neve itt Evelina."]]}
+    monkeypatch.setattr(km, "model_entry", extract_map)
+    monkeypatch.setattr(rm, "model_entry", extract_relations)
+    for k, v in {"LLM_URL": "http://unused/v1", "KNOWLEDGE_DIR": str(root),
+                 "MERGE_SOURCES": "", "CAG_RELATION_DIR": str(links),
+                 "CAG_MAP_DIR": str(maps), "LLM_MODEL": "shared-local",
+                 "CAG_MAP_REVISION": "1"}.items():
+        monkeypatch.setenv(k, v)
+    for flag, value in (("CAG_KNOWLEDGE_MAP", h), ("CAG_RELATION_MAP", r)):
+        if value is None:
+            monkeypatch.delenv(flag, raising=False)
+        else:
+            monkeypatch.setenv(flag, value)
+
+    km.main()
+    expected = (["hierarchy"] if h != "0" else []) + (["relations"] if r != "0" else [])
+    assert calls == expected
+    assert maps.exists() == (h != "0")
+    assert links.exists() == (r != "0")
+    # Turning both off must not touch the previous checkpoints or contact the LLM.
+    before = {p: p.read_bytes() for d in (maps, links) for p in d.rglob("*.json")}
+    monkeypatch.setenv("CAG_KNOWLEDGE_MAP", "0")
+    monkeypatch.setenv("CAG_RELATION_MAP", "0")
+    monkeypatch.delenv("LLM_URL")
+    monkeypatch.delenv("KNOWLEDGE_DIR")
+    km.main()
+    after = {p: p.read_bytes() for d in (maps, links) for p in d.rglob("*.json")}
+    assert before == after and calls == expected
+    # Re-enabling both on unchanged sources only builds layers never prepared.
+    monkeypatch.setenv("CAG_KNOWLEDGE_MAP", "1")
+    monkeypatch.setenv("CAG_RELATION_MAP", "1")
+    monkeypatch.setenv("LLM_URL", "http://unused/v1")
+    monkeypatch.setenv("KNOWLEDGE_DIR", str(root))
+    km.main()
+    assert sorted(calls) == ["hierarchy", "relations"]

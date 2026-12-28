@@ -283,9 +283,11 @@ Mindegyik a `docker-compose.yml`-ben van, és a shellből felülírható:
 | --- | --- | --- |
 | `KNOWLEDGE_MAX_TOKENS` | automatikus | üresen a soft korlát a hard ablak 75%-a; értéket adva annak opcionális felső határaként működik |
 | `CAG_MAX_TOKENS` | `4096` | válasz+gondolkodás közös kerete |
-| `CAG_KNOWLEDGE_MAP` | `1` | `0`: a térkép kihagyása a prefixből; a teljes eredeti szöveg megmarad |
+| `CAG_KNOWLEDGE_MAP` | `1` | `0`: a hierarchikus térkép előállítása és beillesztése kikapcsolva |
+| `CAG_RELATION_MAP` | `1` | `0`: a szemantikus kapcsolati térkép előállítása és beillesztése kikapcsolva |
+| `CAG_RELATION_MAX_TOKENS` | `20000` | a kapcsolati térkép további felső korlátja |
 | `CAG_MAP_MAX_TOKENS` | `20000` | a térkép további felső korlátja |
-| `CAG_MAP_REVISION` | `1` | növeld, ha az azonos néven kiszolgált modell változik |
+| `CAG_MAP_REVISION` | `1` | mindkét térkép revíziója; növeld, ha az azonos néven kiszolgált modell változik |
 | `CAG_SHARED_SESSIONS` | `0` | A start.sh állítja be. Közvetlen Compose-indításkor 1–4 kapcsolja be a megosztott módot. |
 | `CAG_SESSION_AFFINITY` | `false` | `true` esetén közös `x-session-id` fejléc a modellhívásokon |
 | `CAG_CONCURRENCY` | `2` (Compose) | a CAG párhuzamos LLM-kéréseinek száma; a modell `MAX_SEQS` értékét nem lépheti túl |
@@ -458,7 +460,7 @@ visszavonások csak a gateway újraindításakor lépnek életbe.
 A `./start.sh` most három egymásra épülő lépést futtat:
 `pdf-prep → knowledge-prep → cag-api`. Az első lépés változatlanul PDF-ből
 szöveget állít elő; a második az eredeti, helyi szövegekhez navigációs
-térképet készít; a harmadik változatlan forrásokat olvas be és előmelegíti
+és szemantikus kapcsolati térképet készít (egymástól függetlenül kapcsolhatók); a harmadik változatlan forrásokat olvas be és előmelegíti
 a teljes, új, fix rendszerpromptot.
 
 - A `knowledge-prep` az 8013-as porton már futó helyi modellt használja.
@@ -490,8 +492,8 @@ a teljes, új, fix rendszerpromptot.
   kapnak. A cache-hit arányt a konkrét Basalt motoron kell ellenőrizni.
 
 Az első, nagy korpuszos térképépítés percekig vagy tovább tarthat.
-A `knowledge-prep` meghiúsulása leállítja az indulást, nem készít észrevétlenül
-hiányos új indexet. A következő indítás a korábban elkészült blokkokat felhasználja.
+A hierarchikus térkép építésének meghiúsulása leállítja az indulást, nem készít észrevétlenül
+hiányos új indexet. A kapcsolati réteg hibás dokumentumának térképe kimarad; lásd alább. A következő indítás a korábban elkészült blokkokat felhasználja.
 Modellcsere esetén a `CAG_MAP_REVISION` értékét növeld (például
 `CAG_MAP_REVISION=2 ./start.sh`), és később is használd ugyanazt a revíziót.
 Az indítási várakozás a gateway előmelegítésére alapból 600 próbálkozás
@@ -503,10 +505,38 @@ docker compose logs -f knowledge-prep
 curl -s localhost:8091/knowledge | python3 -m json.tool
 ```
 
-A master alapértelmezésben bekapcsolja a térképet (`CAG_KNOWLEDGE_MAP=1`).
-A `CAG_KNOWLEDGE_MAP=0 ./start.sh` ugyanazt a teljes forrásszöveget használja
-a térkép nélkül; ez a korábbi CAG működését adja vissza. Az offline `knowledge-prep`
-szolgáltatás ettől még lefut, változatlan dokumentumoknál a checkpointokat használja.
+### A két tudásréteg független beállítása
+
+A master alapértelmezésben **mindkét réteget bekapcsolja** (mindkét kapcsoló értéke `1`).
+
+| Konfiguráció | Hierarchikus | Szemantikus kapcsolati |
+| --- | --- | --- |
+| Teljes CAG (alapértelmezett) | 1 | 1 |
+| Csak hierarchikus CAG | 1 | 0 |
+| Csak szemantikus CAG | 0 | 1 |
+| Egyszerű CAG | 0 | 0 |
+
+```bash
+./start.sh                                              # alapértelmezés: mindkettő
+CAG_KNOWLEDGE_MAP=1 CAG_RELATION_MAP=1 ./start.sh         # explicit mindkettő
+CAG_KNOWLEDGE_MAP=1 CAG_RELATION_MAP=0 ./start.sh         # csak hierarchikus
+CAG_KNOWLEDGE_MAP=0 CAG_RELATION_MAP=1 ./start.sh         # csak szemantikus
+CAG_KNOWLEDGE_MAP=0 CAG_RELATION_MAP=0 ./start.sh         # egyszerű CAG
+```
+
+Tartós konfigurációhoz a Compose projekt `.env` fájljában add meg a két
+változót; az explicit shell-értékek felülírják azokat. Csak `0` és `1`
+érték támogatott. Docker nélküli futtatáskor az adott cache-könyvtár
+(`CAG_MAP_DIR`, illetve `CAG_RELATION_DIR`) megadása is szükséges.
+
+Kikapcsolt rétegnél az offline előfeldolgozás és a promptba illesztés is
+kimarad; meglévő checkpointjai nem törlődnek. Újbóli bekapcsoláskor a
+változatlan blokkok újrahasználhatók. Mindegyik mód megtartja a teljes
+eredeti tudásbázist, a forrásazonosítókat és a fix prefixet. Nincs
+kérdésenkénti retrieval vagy többletmodellhívás. A konfigurációváltáshoz
+újraindítás és az eltérő prefix előmelegítése szükséges. A `/knowledge`
+válaszban a `knowledge_map.enabled` és `relation_map.enabled` mező jelzi
+az effektív beállítást, a `tokens` mezők a ténylegesen beillesztett méretet.
 
 A generált térkép nem oldja meg önmagában a szarkazmusfelismerést vagy
 a hosszú kontextus pozíciófüggő hibáit. Ezeket a meglévő kérdéssorral
@@ -519,9 +549,9 @@ A CAG önálló alkalmazásként is működik.
 ## Helyi CAG A/B benchmark (térkép nélkül / térképpel)
 
 A master egy folyamatban, ugyanabból a betöltött tudásból készíti el az eredeti (térkép nélküli baseline) és a
-térképes prefixet. Mindkettőn azonos intent útmutatót, modellt, kérdéseket, válaszkeretet és temperature-t
+térképes prefixet az alapértelmezett benchmarkban (kapcsolati réteg nélkül). Mindkettőn azonos intent útmutatót, modellt, kérdéseket, válaszkeretet és temperature-t
 használ; nincs beszélgetési előzmény. A baseline nem külön Git-checkout. Normál UI-hoz a
-`CAG_KNOWLEDGE_MAP=0 ./start.sh` kikapcsolja a térkép hozzáadását (az offline előkészítés ettől még lefut).
+`CAG_KNOWLEDGE_MAP=0 CAG_RELATION_MAP=0 ./start.sh` mindkét réteget kikapcsolja.
 
 **Feltételek:** a shared-local Basalt kiszolgáló támogassa a két egyidejű, különálló cache-munkamenetet
 (legalább két slot; elegendő KV memória). A benchmark nem indít vagy konfigurál LLM-et.
@@ -609,12 +639,12 @@ A `./start.sh` újraépíti és újraindítja a CAG stack konténereit, nem ind�
 újra a külön futó modellszervert. A helyi forrásokat és a review/knowledge-map
 volume-okat megtartja; változatlan tudásnál a térkép checkpointjai megmaradnak.
 
-## Kísérleti szemantikus kapcsolati térkép
+## Szemantikus kapcsolati térkép (alapértelmezett, master)
 
-A `feature/semantic-relation-map` ág a hierarchikus tudásnavigációt offline
-entitás- és kapcsolatkinyeréssel egészíti ki. Nem GraphRAG és nem új
+A szemantikus kapcsolati térkép offline entitás- és kapcsolatkinyerést
+végez, a hierarchikus tudásnavigációtól függetlenül is használható. Nem GraphRAG és nem új
 inference service: a teljes eredeti tudásbázis a fix prefixben marad, a
-térkép a hierarchikus térkép után kerül a promptba. A cél a távoli
+térkép a hierarchikus térkép után, annak hiányában az eredeti tudás után kerül a promptba. A cél a távoli
 szöveghelyek közötti összefüggések megtalálásának javítása.
 
 - A helyi LLM ugyanazokat a kb. 6000 tokenes, oldaljelöléseket megőrző blokkokat
@@ -648,8 +678,8 @@ szöveghelyek közötti összefüggések megtalálásának javítása.
 ```bash
 cd /Data/containers/cag
 git fetch origin
-git switch feature/semantic-relation-map
-git pull --ff-only origin feature/semantic-relation-map
+git switch master
+git pull --ff-only origin master
 ./start.sh
 curl -s localhost:8091/knowledge | python3 -m json.tool
 ./benchmark.sh --comparison relations --repeats 1
@@ -657,8 +687,9 @@ curl -s localhost:8091/knowledge | python3 -m json.tool
 
 Első induláskor minden új blokkhoz további helyi modellhívás szükséges;
 ez hosszabb előkészítés lehet. Kövesd a `docker compose logs -f knowledge-prep`
-naplót. Az új térkép ezen az ágon Compose-ban alapból be van kapcsolva.
-Kikapcsolás: `CAG_RELATION_MAP=0 ./start.sh`. A checkpointokat ez nem törli.
+naplót. Mindkét réteg Compose-ban alapból be van kapcsolva.
+A kapcsolati réteg önállóan kikapcsolható: `CAG_RELATION_MAP=0 ./start.sh`.
+A checkpointokat ez nem törli.
 
 A `--comparison relations` mód két prefixet (hierarchikus térkép vs.
 hierarchikus + kapcsolati térkép) és két logikai KV-munkamenetet használ,
@@ -666,7 +697,19 @@ nem három slotot. Minden mérés előtt mindkét prefix melegítése és válto
 cache-próbák futnak; a fizikai slotot a szervernapló mutatja, nem garantáljuk.
 A kapcsolati teszt nem indul el, ha hiányos a dokumentumszintű lefedettség.
 A régi `./benchmark.sh` továbbra is az eredeti vs. hierarchikus prefixet
-méri; a kapcsolati réteget egyik oldalhoz sem adja hozzá. Az új kérdések
+méri; a kapcsolati réteget egyik oldalhoz sem adja hozzá.
+A `--comparison semantic` mód az eredeti vs. csak szemantikus prefixet méri.
+A benchmark az összehasonlításhoz szükséges már előállított checkpointokat
+olvassa be, nem készít új térképeket és nem változtatja meg a gateway
+beállításait. Minden mód két logikai KV-munkamenetet használ.
+
+```bash
+./benchmark.sh --comparison hierarchy --repeats 3  # egyszerű vs. hierarchikus
+./benchmark.sh --comparison relations --repeats 3  # hierarchikus vs. mindkettő
+./benchmark.sh --comparison semantic --repeats 3   # egyszerű vs. csak szemantikus
+```
+
+Az új kérdések
 (`benchmark-relations.json`) távoli szöveghelyek, névváltozatok,
 időrendi összefüggések, művek közötti különbségek és hamis előfeltevések
 tesztjei. Ha a jelenlegi 3 művel mérsz, a korábbi kérdéseket is használhatod:
@@ -675,5 +718,21 @@ tesztjei. Ha a jelenlegi 3 művel mérsz, a korábbi kérdéseket is használhat
 A válaszpontossághoz kézi forrásellenőrzés szükséges: külön pontozd az
 entitásazonosságot, a távoli bizonyítékok lefedettségét, a kapcsolat
 helyességét és a hamis kapcsolatok elutasítását. A cache-mutatók nem
-pontossági mutatók. A 20k-s keret és a minőségi javulás kísérleti
-hipotézis, nem Sparkon mért eredmény.
+pontossági mutatók. A 2026. december 28-i DGX Spark mérés 9 kapcsolati kérdés három
+ismétlését tartalmazta (54 érvényes LLM-kérés, 0 hiba, 0 csonkolás):
+
+| Medián mutató | Hierarchikus | Hierarchikus + kapcsolati |
+| --- | ---: | ---: |
+| Prompt token | 526 768 | 540 135 |
+| Cache hit | 99,9429% | 99,9443% |
+| Újra feldolgozott token | 301 | 301 |
+| TTFT | 1,262 s | 1,315 s |
+| Első látható válasz | 21,18 s | 22,02 s |
+| Teljes idő | 36,17 s | 38,98 s |
+
+A kapcsolati réteg 13 367 prompttokennel (+2,54%) növelte a prefixet,
+miközben a meleg KV-cache megmaradt. Egy célzott visszatérési/azonossági
+kérdéscsoport kézi értékelésében a helyes felismerés 3/9-ről 8/9-re nőtt;
+ez nem általános pontossági mérőszám. A téves következtetések nem szűntek
+meg. Egyetlen korpuszon és modellen mértünk; a csak szemantikus módot még
+nem mértük Sparkon.

@@ -305,22 +305,39 @@ def render(documents, cache, model, revision, count, budget):
     return core, tail, stats
 
 
+def layer_cache_dir(flag, directory):
+    """Both offline layers default on when their cache directory is configured."""
+    enabled = os.getenv(flag, "1")
+    if enabled not in ("0", "1"):
+        raise ValueError(f"{flag} must be 0 or 1")
+    cache = os.getenv(directory)
+    return Path(cache) if enabled == "1" and cache else None
+
+
 def main():
+    cache = layer_cache_dir("CAG_KNOWLEDGE_MAP", "CAG_MAP_DIR")
+    relation_cache = layer_cache_dir("CAG_RELATION_MAP", "CAG_RELATION_DIR")
+    if cache is None:
+        print("knowledge-map: skipped (disabled or no cache directory)", flush=True)
+    if relation_cache is None:
+        print("relation-map: skipped (disabled or no cache directory)", flush=True)
+    # Disabled layers neither call the model nor read, prune or write checkpoints.
+    if cache is None and relation_cache is None:
+        return
     roots = [s for s in os.getenv("MERGE_SOURCES", "").split(":") if s]
     if not roots:
         roots = [os.environ["KNOWLEDGE_DIR"]]
     model = os.getenv("LLM_MODEL", "shared-local")
     revision = os.getenv("CAG_MAP_REVISION", "1")
-    cache = Path(os.environ["CAG_MAP_DIR"])
     enc = tiktoken.get_encoding("o200k_base")
     count = lambda text: len(enc.encode_ordinary(text))
     with httpx.Client(timeout=300, trust_env=False) as client:
-        stats = build(roots, cache, model, revision, count, lambda text: model_entry(
-            client, os.environ["LLM_URL"], model, text, os.getenv("CAG_REASONING_EFFORT", "")))
-        print("knowledge-map:", json.dumps(stats), flush=True)
-        if os.getenv("CAG_RELATION_MAP", "0") == "1":
+        if cache is not None:
+            stats = build(roots, cache, model, revision, count, lambda text: model_entry(
+                client, os.environ["LLM_URL"], model, text, os.getenv("CAG_REASONING_EFFORT", "")))
+            print("knowledge-map:", json.dumps(stats), flush=True)
+        if relation_cache is not None:
             import relation_map
-            relation_cache = Path(os.environ["CAG_RELATION_DIR"])
             relation_stats = relation_map.build(
                 roots, relation_cache, model, revision, count,
                 lambda text: relation_map.model_entry(
