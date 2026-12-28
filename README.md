@@ -736,3 +736,100 @@ kérdéscsoport kézi értékelésében a helyes felismerés 3/9-ről 8/9-re nő
 ez nem általános pontossági mérőszám. A téves következtetések nem szűntek
 meg. Egyetlen korpuszon és modellen mértünk; a csak szemantikus módot még
 nem mértük Sparkon.
+
+## Szemantikus zajszűrés (kísérleti feature ág)
+
+A `feature/semantic-denoise` ág a meglévő kapcsolati térkép után egy második,
+offline forrásalapú felülvizsgálati lépést ad. A cél **nem a tömörítés**, hanem
+a szemantikailag hasznos, kevésbé zajos navigáció. A nyers gráfszerű jelöltek
+helyett természetes nyelvű állításjelöltek kerülnek a prefixbe. A nyers réteg
+nem kerül melléjük, mert az visszahozná az elvetett zajt.
+
+- Blokkonként a helyi `shared-local` modell az eredeti kb. 6000 tokenes
+  szöveget és a nyers kapcsolat-/névjelölteket együtt kapja meg. Ki kell
+  szűrnie a jelentéktelen, hibás és félreérthető jelölteket, a tulajdonságokat
+  természetes nyelven kell megfogalmaznia; a tagadás, bizonytalanság,
+  feltételek és szerepek megőrzése kötelező. Nincs elvárt tömörítési arány.
+- Az eredmény minden állításához jelöltazonosító és szó szerinti, a
+  forrásban megtalálható bizonyítékrészlet szükséges. A program
+  ellenőrzi a jelölt hivatkozását, a bizonyíték szöveghűségét és az
+  entitások előfordulását. Ez **lexikai ellenőrzés és modellalapú
+  felülvizsgálat, nem független szemantikai bizonyítás**.
+- A természetes nyelvű állítások és a kiválasztott visszatérő névalakok
+  a teljes eredeti szöveg és a választható hierarchikus térkép mellett
+  jelennek meg. A valódi oldaltartományokat a forrásblokk adja.
+  A távoli névelőfordulások navigációs pontként megmaradnak; jelenleg
+  nincs külön dokumentumközi következtető vagy automatikus entitásegyesítő
+  lépés. Az azonosságot az eredeti szövegben kell igazolni.
+- A nyers térkép checkpointjai változatlanul felhasználhatók. A felülvizsgált
+  eredmény külön `/review/semantic-denoise` alatt van, a nyers jelöltek,
+  az eredeti blokkok, a modell, a prompt és a revízió lenyomatához kötve.
+  Megváltozott forrás vagy nyers térkép esetén a megfelelő blokk újrafut.
+  Hibás dokumentumnál nem publikálunk részleges eredményt; az indítás
+  hibával megáll, újrapróbálható. Egy sikeresen felülvizsgált blokkban
+  a modell szándékosan elvethet akár minden jelöltet.
+- A meglévő 20k nyers térképkeret változatlan. Az új
+  `CAG_DENOISE_MAX_TOKENS` alapból 40000 (a rendelkezésre álló kontextus
+  limitálja), nem célméret: a tisztított réteg akár nagyobb is lehet.
+  Ha nem fér be minden, a `/knowledge` megmutatja a beválogatott
+  és a teljes állítás-/névszámot.
+- Kérdésenként továbbra is egy helyi LLM-hívás történik változatlan fix
+  prefixszel. Az új prefix első előmelegítése szükséges. A cache-hit arányt
+  a Sparkon kell mérni.
+
+### Kipróbálás
+
+```bash
+cd /Data/containers/cag
+git fetch origin
+git switch feature/semantic-denoise
+git pull --ff-only origin feature/semantic-denoise
+CAG_KNOWLEDGE_MAP=1 CAG_RELATION_MAP=1 CAG_SEMANTIC_DENOISE=1 ./start.sh
+curl -s localhost:8091/knowledge | python3 -m json.tool
+```
+
+A feature ágon a zajszűrés alapból bekapcsolt, ha a kapcsolati réteg aktív.
+A `CAG_SEMANTIC_DENOISE=0 ./start.sh` visszaállítja a nyers kapcsolati
+prefixet a checkpointok törlése nélkül. Ha `CAG_RELATION_MAP=0`, a
+zajszűrés sem fut. A hierarchikus réteg ettől független.
+
+A `relation_map.included_in_prefix` jelzi, hogy a nyers réteg valóban
+bekerült-e; a `semantic_denoise.enabled`, `indexed_documents`, `blocks`,
+`candidate_relations`, `retained_candidates`, `omitted_candidates`,
+`invalid_rows`, `facts`, `included_facts` és `tokens` az új réteg
+állapotát jelzik. A jelöltszám blokkonként számolt, nem feltétlenül egyedi
+kapcsolat; az elvetett jelölt nem szükségszerűen hibás. A metrikák nem
+pontossági százalékok.
+
+### A/B mérés, minőségellenőrzés
+
+```bash
+./benchmark.sh --comparison denoise --repeats 1
+./benchmark.sh --comparison denoise --repeats 3
+```
+
+A két összehasonlított prefix azonos teljes forrásszöveget és hierarchikus
+térképet használ; az egyik nyers kapcsolati, a másik zajszűrt
+kapcsolati réteget. A két logikai KV-slot előmelegítése és ellenőrzése
+változatlan. A korábbi benchmarkmódok nem használják a zajszűrést.
+Az A/B teszt ugyanazt a kapcsolati kérdéssort használja, mint a korábbi
+`relations` mérés. A lefedettséget az indításkor ellenőrzi.
+
+```bash
+docker compose exec -T -e MERGE_SOURCES= cag-api python -c '
+import sys
+from contextlib import redirect_stdout
+with redirect_stdout(sys.stderr):
+    import app
+print(app.denoise_tail)
+' > denoise-map.txt
+docker compose cp cag-api:/review/semantic-denoise ./semantic-denoise
+tar -czf semantic-denoise.tar.gz semantic-denoise
+```
+
+A promptban lévő állításjelölteket és a checkpointokban tárolt szó szerinti
+bizonyítékokat ellenőrizd az eredeti forrásokkal. Külön mérd a hibás
+állításokat, a helyesen megtartott fontos információkat, a tévesen
+eldobott információkat, a névfeloldást és a távoli források megtalálását.
+A kisebb rétegméret önmagában nem siker. A feature tényleges minősége
+és futásideje még nincs Sparkon validálva.

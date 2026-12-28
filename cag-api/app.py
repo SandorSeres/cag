@@ -17,6 +17,7 @@ import tiktoken
 from review import Review, document_ids
 from knowledge_map import layer_cache_dir, render as render_knowledge_map
 from relation_map import render as render_relation_map
+from semantic_denoise import render as render_semantic_denoise
 from output_export import render_markdown
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi import FastAPI, HTTPException
@@ -609,7 +610,7 @@ if CONTEXT_LIMIT:
     RELATION_BUDGET = min(RELATION_BUDGET, max(
         0, int(CONTEXT_LIMIT * 0.90) - MAP_KNOWLEDGE_TOKENS - 256))
 relation_dir = layer_cache_dir("CAG_RELATION_MAP", "CAG_RELATION_DIR")
-relation_tail, RELATION_STATUS = render_relation_map(
+raw_relation_tail, RELATION_STATUS = render_relation_map(
     MAP_DOCUMENTS, relation_dir,
     os.getenv("LLM_MODEL", "shared-local"), os.getenv("CAG_MAP_REVISION", "1"),
     est_tokens, RELATION_BUDGET)
@@ -617,6 +618,26 @@ RELATION_STATUS["enabled"] = bool(relation_dir)
 RELATION_STATUS["budget_tokens"] = RELATION_BUDGET if relation_dir is not None else 0
 if relation_dir:
     print(f"relation-map: {RELATION_STATUS}", flush=True)
+RAW_RELATION_SYSTEM = MAP_SYSTEM + raw_relation_tail
+RAW_RELATION_KNOWLEDGE_TOKENS = est_tokens(RAW_RELATION_SYSTEM) + CHATML_OVERHEAD_TOKENS
+# Denoising replaces the raw relation layer, not appends to it. Do not retain noise.
+denoise_dir = layer_cache_dir("CAG_SEMANTIC_DENOISE", "CAG_DENOISE_DIR") if relation_dir else None
+DENOISE_BUDGET = max(0, int(os.getenv("CAG_DENOISE_MAX_TOKENS", "40000")))
+if CONTEXT_LIMIT:
+    DENOISE_BUDGET = min(DENOISE_BUDGET, max(
+        0, int(CONTEXT_LIMIT * 0.90) - MAP_KNOWLEDGE_TOKENS - 256))
+denoise_tail, DENOISE_STATUS = render_semantic_denoise(
+    MAP_DOCUMENTS, relation_dir, denoise_dir,
+    os.getenv("LLM_MODEL", "shared-local"), os.getenv("CAG_MAP_REVISION", "1"),
+    est_tokens, DENOISE_BUDGET)
+DENOISE_STATUS["enabled"] = denoise_dir is not None
+DENOISE_STATUS["budget_tokens"] = DENOISE_BUDGET if denoise_dir is not None else 0
+RELATION_STATUS["included_in_prefix"] = relation_dir is not None and denoise_dir is None
+if denoise_dir is not None:
+    if DENOISE_STATUS["indexed_documents"] != DENOISE_STATUS["documents"]:
+        raise RuntimeError("Incomplete semantic denoise; run ./start.sh or disable CAG_SEMANTIC_DENOISE.")
+    print(f"semantic-denoise: {DENOISE_STATUS}", flush=True)
+relation_tail = denoise_tail if denoise_dir is not None else raw_relation_tail
 SYSTEM = MAP_SYSTEM + relation_tail
 KNOWLEDGE_TOKENS = est_tokens(SYSTEM) + CHATML_OVERHEAD_TOKENS
 CONTEXT_OVERFLOW = (KNOWLEDGE_TOKENS - CONTEXT_LIMIT) if MODEL_CONTEXT else 0
@@ -670,6 +691,7 @@ def knowledge_payload():
             "base_knowledge_tokens": BASE_KNOWLEDGE_TOKENS,
             "knowledge_map": MAP_STATUS,
             "relation_map": RELATION_STATUS,
+            "semantic_denoise": DENOISE_STATUS,
             "max_tokens": KNOWLEDGE_MAX_TOKENS,
             "configured_max_tokens": CONFIGURED_KNOWLEDGE_MAX_TOKENS or None,
             "warning_threshold": WARNING_THRESHOLD,

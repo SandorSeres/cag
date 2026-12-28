@@ -364,3 +364,23 @@ and why, link issues, and include the exact `curl` invocation plus response for 
   with the relation-only prefix; all comparisons require previously prepared
   checkpoints and do not change the gateway flags. Test all four configurations.
   Human source scoring remains required.
+
+## Experimental semantic denoising
+
+- The feature branch adds an optional offline review layer after raw relation extraction
+  (`CAG_SEMANTIC_DENOISE=1` in Compose; requires the relation layer). It replaces the raw
+  relation tail, never appends noise alongside the reviewed facts. Preserve raw checkpoints
+  and keep the base and hierarchy prefixes identical. No per-request model calls.
+- Use the original block and indexed raw candidates as untrusted data. Review for semantic
+  fidelity, not compression. Require source-verbatim evidence, candidate indices and entity
+  anchors; preserve uncertainty, negation, direction, conditions and attribution. Model
+  review plus lexical validation does not establish semantic truth. Do not infer identity
+  across documents or create a new authoritative source.
+- Cache in `/review/semantic-denoise`, signed against model/prompt/revision and source/raw
+  digests. Never publish partial, stale or failed documents; fail enabled preparation
+  explicitly rather than silently reverting to raw relations. Disabling retains checkpoints.
+- `CAG_DENOISE_MAX_TOKENS` defaults to 40000, bounded by context headroom, not a compression
+  target. Report candidate counts, coverage and included facts separately from accuracy.
+- `./benchmark.sh --comparison denoise` compares hierarchy+raw with hierarchy+reviewed
+  using exactly two existing preflight-verified logical sessions; existing comparisons
+  explicitly disable denoising. Source review and recall/noise measurements are required.

@@ -106,8 +106,8 @@ def summarize(rows, variants=("base", "map")):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--comparison", choices=("hierarchy", "relations", "semantic"), default="hierarchy",
-                        help="hierarchy: base vs map; relations: map vs map+relations; semantic: base vs relation-only (two slots).")
+    parser.add_argument("--comparison", choices=("hierarchy", "relations", "semantic", "denoise"), default="hierarchy",
+                        help="hierarchy: base vs map; relations: map vs map+relations; semantic: base vs relation-only; denoise: raw vs reviewed relations (two slots).")
     parser.add_argument("--questions", type=Path)
     parser.add_argument("--output-dir", type=Path, default=Path("benchmark-results"))
     parser.add_argument("--repeats", type=int, default=3)
@@ -129,7 +129,8 @@ def main():
     # Select only the layers needed for this isolated benchmark process.
     # No preparation or change to the running gateway's configuration.
     flags = {"CAG_KNOWLEDGE_MAP": "0" if args.comparison == "semantic" else "1",
-             "CAG_RELATION_MAP": "0" if args.comparison == "hierarchy" else "1"}
+             "CAG_RELATION_MAP": "0" if args.comparison == "hierarchy" else "1",
+             "CAG_SEMANTIC_DENOISE": "1" if args.comparison == "denoise" else "0"}
     previous = {k: os.environ.get(k) for k in flags}
     os.environ.update(flags)
     try:
@@ -143,7 +144,17 @@ def main():
 
     map_system = getattr(cag, "MAP_SYSTEM", cag.SYSTEM)
     map_tokens = getattr(cag, "MAP_KNOWLEDGE_TOKENS", cag.KNOWLEDGE_TOKENS)
-    if args.comparison == "relations":
+    if args.comparison == "denoise":
+        prefixes = {"raw": cag.RAW_RELATION_SYSTEM, "denoise": cag.SYSTEM}
+        estimated = {"raw": cag.RAW_RELATION_KNOWLEDGE_TOKENS, "denoise": cag.KNOWLEDGE_TOKENS}
+        if (map_system == cag.BASE_SYSTEM or prefixes["raw"] == map_system
+                or prefixes["denoise"] == map_system or prefixes["raw"] == prefixes["denoise"]):
+            parser.error("Both non-empty relation layers must be prepared. Run ./start.sh with CAG_SEMANTIC_DENOISE=1.")
+        for coverage in (cag.RELATION_STATUS, cag.DENOISE_STATUS):
+            if coverage["indexed_documents"] != coverage["documents"]:
+                parser.error("Incomplete denoise comparison coverage. Check knowledge-prep logs.")
+        sessions = {"raw": "vizsla-cag-1", "denoise": "vizsla-cag-2"}
+    elif args.comparison == "relations":
         prefixes = {"map": map_system, "relations": cag.SYSTEM}
         estimated = {"map": map_tokens, "relations": cag.KNOWLEDGE_TOKENS}
         if map_system == cag.BASE_SYSTEM or prefixes["map"] == prefixes["relations"]:
@@ -177,6 +188,7 @@ def main():
                 "prefix_sha256": hashes, "sessions": sessions, "comparison": args.comparison,
                 "questions_file": question_file.name, "estimated_prefix_tokens": estimated,
                 "relation_status": getattr(cag, "RELATION_STATUS", {}),
+                "denoise_status": getattr(cag, "DENOISE_STATUS", {}),
                 "map_status": cag.MAP_STATUS, "min_cache_hit": args.min_cache_hit,
                 "repeats": args.repeats,
                 "note": "Logical session IDs only; physical backend slot not asserted. Scores require human source review."}

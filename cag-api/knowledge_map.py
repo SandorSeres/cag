@@ -317,6 +317,7 @@ def layer_cache_dir(flag, directory):
 def main():
     cache = layer_cache_dir("CAG_KNOWLEDGE_MAP", "CAG_MAP_DIR")
     relation_cache = layer_cache_dir("CAG_RELATION_MAP", "CAG_RELATION_DIR")
+    denoise_cache = layer_cache_dir("CAG_SEMANTIC_DENOISE", "CAG_DENOISE_DIR") if relation_cache is not None else None
     if cache is None:
         print("knowledge-map: skipped (disabled or no cache directory)", flush=True)
     if relation_cache is None:
@@ -344,6 +345,17 @@ def main():
                     client, os.environ["LLM_URL"], model, text,
                     os.getenv("CAG_REASONING_EFFORT", "")))
             print("relation-map:", json.dumps(relation_stats), flush=True)
+            if denoise_cache is not None:
+                import semantic_denoise
+                denoise_stats = semantic_denoise.build(
+                    roots, relation_cache, denoise_cache, model, revision, count,
+                    lambda text, candidates: semantic_denoise.model_entry(
+                        client, os.environ["LLM_URL"], model, text, candidates,
+                        os.getenv("CAG_REASONING_EFFORT", "")))
+                print("semantic-denoise:", json.dumps(denoise_stats), flush=True)
+                if denoise_stats["failed_documents"]:
+                    raise RuntimeError("Incomplete semantic denoise; retry preparation or disable CAG_SEMANTIC_DENOISE.")
+
 
 
 if __name__ == "__main__":
