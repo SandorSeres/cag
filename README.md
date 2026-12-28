@@ -281,6 +281,9 @@ Mindegyik a `docker-compose.yml`-ben van, és a shellből felülírható:
 | --- | --- | --- |
 | `KNOWLEDGE_MAX_TOKENS` | automatikus | üresen a soft korlát a hard ablak 75%-a; értéket adva annak opcionális felső határaként működik |
 | `CAG_MAX_TOKENS` | `4096` | válasz+gondolkodás közös kerete |
+| `CAG_KNOWLEDGE_MAP` | `1` | `0`: a térkép kihagyása a prefixből; a teljes eredeti szöveg megmarad |
+| `CAG_MAP_MAX_TOKENS` | `20000` | a térkép további felső korlátja |
+| `CAG_MAP_REVISION` | `1` | növeld, ha az azonos néven kiszolgált modell változik |
 | `CAG_SHARED_SESSIONS` | `0` | A start.sh állítja be. Közvetlen Compose-indításkor 1–4 kapcsolja be a megosztott módot. |
 | `CAG_SESSION_AFFINITY` | `false` | `true` esetén közös `x-session-id` fejléc a modellhívásokon |
 | `CAG_CONCURRENCY` | `2` (Compose) | a CAG párhuzamos LLM-kéréseinek száma; a modell `MAX_SEQS` értékét nem lépheti túl |
@@ -289,8 +292,10 @@ Mindegyik a `docker-compose.yml`-ben van, és a shellből felülírható:
 | `LLM_URL` | `:8013` | az OpenAI-kompatibilis szerver |
 | `CAG_UID`/`CAG_GID` | `1004` | a kontenerok futási joga (lásd `AGENTS.md`) |
 
-A corpus méretét elsősorban a válaszido korlátozza, nem az ablak: a szerver egy slotos, így
-30k token ~15 s, 109k ~60 s. Az induláskor a `start.sh` ki is írja a becsült időt.
+A korpusz mérete a hideg prefixfeldolgozás idejét és a szükséges KV-cache memóriát is növeli.
+Egy korábbi egy-slotos kiszolgálón 30k token ~15 s, 109k ~60 s volt a hideg feldolgozás.
+Az induláskor a `start.sh` becsült (nem mért) hideg időt ír ki. A jelenlegi 1M-es
+DGX Spark konfiguráció mért melegcache-eredményeit lásd az A/B benchmarknál.
 
 A modellnek küldött aktuális kérdés végén a gateway rövid válaszadási módszert
 ad: a szándék, a hatókör és a teljességi igény azonosítását, a találatok
@@ -446,7 +451,7 @@ visszavonások csak a gateway újraindításakor lépnek életbe.
 - Tesztek a repó gyökeréből, a gateway függőségei és pytest telepítése után:
   `python -m pytest -q cag-api/tests/test_review.py`. A modellhívások szimuláltak.
 
-## Hierarchikus tudástérkép (kísérleti feature)
+## Hierarchikus tudástérkép (alapértelmezett, master)
 
 A `./start.sh` most három egymásra épülő lépést futtat:
 `pdf-prep → knowledge-prep → cag-api`. Az első lépés változatlanul PDF-ből
@@ -496,15 +501,22 @@ docker compose logs -f knowledge-prep
 curl -s localhost:8091/knowledge | python3 -m json.tool
 ```
 
+A master alapértelmezésben bekapcsolja a térképet (`CAG_KNOWLEDGE_MAP=1`).
+A `CAG_KNOWLEDGE_MAP=0 ./start.sh` ugyanazt a teljes forrásszöveget használja
+a térkép nélkül; ez a korábbi CAG működését adja vissza. Az offline `knowledge-prep`
+szolgáltatás ettől még lefut, változatlan dokumentumoknál a checkpointokat használja.
+
 A generált térkép nem oldja meg önmagában a szarkazmusfelismerést vagy
 a hosszú kontextus pozíciófüggő hibáit. Ezeket a meglévő kérdéssorral
-és független referencia-találatokkal kell mérni. A Harness nem része ennek a branchnek.
+és független referencia-találatokkal kell mérni. Komplex többkörös harness nincs a CAG-ban: a tervezett VIZSLA AI integrációban
+az AI-Dashboard feladata a feldolgozási stratégia, a több CAG-hívás és az ellenőrzés.
+A CAG önálló alkalmazásként is működik.
 
 
 
 ## Helyi CAG A/B benchmark (térkép nélkül / térképpel)
 
-A feature ág egy folyamatban, ugyanabból a betöltött tudásból készíti el az eredeti (master-szerű) és a
+A master egy folyamatban, ugyanabból a betöltött tudásból készíti el az eredeti (térkép nélküli baseline) és a
 térképes prefixet. Mindkettőn azonos intent útmutatót, modellt, kérdéseket, válaszkeretet és temperature-t
 használ; nincs beszélgetési előzmény. A baseline nem külön Git-checkout. Normál UI-hoz a
 `CAG_KNOWLEDGE_MAP=0 ./start.sh` kikapcsolja a térkép hozzáadását (az offline előkészítés ettől még lefut).
@@ -542,3 +554,55 @@ külön figyelve a hallucinációkra. A beépített kérdéssor a háromkönyves
 Más doménhez saját JSON-lista (id, question, expected) használható:
 `./benchmark.sh --questions /merge/sajat-kerdesek.json --repeats 1`.
 A kérdéslista ne tartalmazzon bizalmas adatot, ha Gitben követed.
+
+
+### DGX Spark referenciaeredmény — 2026. december 28.
+
+Helyi Basalt `shared-local`, 1 048 576 tokenes modellablak, válasz- és
+gondolkodási keret 4096 token, reasoning effort `low`, temperature 0.2.
+Három irodalmi mű, kb. 500k becsült bázistoken; a térkép 3/3 dokumentumot
+és 92/92 blokkot fedett le, 17 627 becsült térképtokennel (~3,52% többlet).
+A szerver saját tokenizálójával a promptméretek ettől eltérnek.
+
+A három ismétléses mérés 72 választ (66 LLM-hívás, 6 helyi katalógusválasz)
+tartalmazott, 34 perc 11 másodperc alatt; az összes LLM-hívás cache-valid,
+streamhiba és csonkolás nélkül.
+
+| Mutató (medián) | Baseline | Térképes |
+| --- | ---: | ---: |
+| Szerver prompt-tokenek | 508898 | 526754 |
+| Cache-elt prompt-tokenek | 508611 | 526467 |
+| Újrafeldolgozott tokenek | 287 | 287 |
+| Cache-találat | 99,9436% | 99,9455% |
+| TTFT | 1,212 s | 1,261 s |
+| Első látható válasz | 20,78 s | 19,76 s |
+| Teljes válaszidő | 31,03 s | 30,95 s |
+| Generált tokenek | 1451 | 1514 |
+
+A Basalt-napló a külön naplózott első futás során két külön fizikai slotot
+mutatott (baseline s3, map s1); ez megfigyelés, nem állandó slot-hozzárendelés.
+A térképes változat teljes válaszidejének mediánja 0,27%-kal rövidebb volt,
+de ebből nem következik általános gyorsulás. A 66 LLM-hívásban az eredeti
+prefix újrafelhasználása megmaradt.
+
+A három ismétlés tartalmi ellenőrzése során volt javulás egyes távoli
+szöveghelyek megtalálásában és szereplők felismerésében, de mindkét változat
+tévedett összetett entitás-azonosításnál, fejezetsorrendnél és a szatíra
+értelmezésénél. Általános minőségi fölény nem igazolt. Az eredmény csak erre
+a modellre, korpuszra és beállításra vonatkozik; új doménhez új referenciateszt
+szükséges. A masterbe integrálás oka a kis költségű, opcionális navigáció,
+nem a hallucinációmentesség. A nyers helyi válaszok nem kerülnek Gitbe.
+
+### Frissítés a master ágra
+
+```bash
+cd /Data/containers/cag
+git fetch origin
+git switch master
+git pull --ff-only origin master
+./start.sh
+```
+
+A `./start.sh` újraépíti és újraindítja a CAG stack konténereit, nem indítja
+újra a külön futó modellszervert. A helyi forrásokat és a review/knowledge-map
+volume-okat megtartja; változatlan tudásnál a térkép checkpointjai megmaradnak.

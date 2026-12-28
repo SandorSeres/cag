@@ -1,6 +1,6 @@
 # Repository Guidelines
 
-CAG (Cache Augmented Generation) is a containerized RAG-style gateway: a minimal FastAPI service loads a local knowledge tree and
+CAG (Cache Augmented Generation) is a containerized full-context knowledge gateway: a minimal FastAPI service loads a local knowledge tree and
 answers questions through an **already running** OpenAI-compatible LLM server. CAG does not start
 an inference engine; it only connects to one. PDF sources are converted to text by a one-shot
 container that exits before the gateway starts.
@@ -137,8 +137,8 @@ non-obvious, and both already bit this repo:
 ## Corpus Size Limit
 
 The whole corpus is sent as the system prompt on **every** request, so its size is a latency
-cost, not a context-window problem. `shared-local` has a 262144 token window (`k8v4` KV, 1 slot);
-the slot is the binding limit because prompt processing is serial:
+cost and KV memory requirement as well as a context-window constraint. An earlier `shared-local`
+configuration had a 262144 token window (`k8v4` KV, 1 slot); the historical cold-prefill timings were:
 
 | Corpus | Prompt time |
 | --- | --- |
@@ -274,7 +274,9 @@ the gateway about text that exists only in the PDF.
   map at the prefix boundaries. Never expose a generated map as a new D/M source or let
   it override approved knowledge. Keep the original text intact. Map preparation must
   finish before warmup, and must not run per request or mutate a live prefix.
-- `CAG_MAP_REVISION` must be changed when the served model changes under the same ID.
+- The navigation map is enabled by default on master. `CAG_KNOWLEDGE_MAP=0` removes it
+  from the prefix without dropping any source; offline preparation still runs.
+  `CAG_MAP_REVISION` must be changed when the served model changes under the same ID.
   `CAG_MAP_MAX_TOKENS` caps the map in the prompt (default 20000, further limited by
   corpus size and context headroom). Run `python -m pytest -q cag-api/tests`.
 - `/ask/stream` filters the upstream SSE: it drops `: keep-alive` comment lines,
@@ -290,16 +292,18 @@ the gateway about text that exists only in the PDF.
   interpolate timestamps or request data into `SYSTEM`, and keep the `sorted()` in
   `load_knowledge` — unstable ordering defeats the cache. `ask("Szia", max_tokens=1)` on startup
   warms it deliberately.
-- Only **one** prompt is ever cached at a time. Measured on `shared-local` (1 slot): the engine
+- On the historical **single-slot** `shared-local` configuration, only one prompt was cached at a time: the engine
   parks a single conversation (`/metrics` -> `conversation.parked == 1`), so a second corpus
   evicts the first and switching back re-prefills it. Splitting the corpus into 2-4 system
   prompts and walking the list therefore costs a full cold prefill *per segment*, which is worse
   than one large prompt. A byte-identical shared head is not reused either: a warm 30k prefix
-  reused by a 139k prompt reported `cached_tokens=0`. Do not reintroduce a multi-prompt design.
-- `x-session-id` does not change this, and neither does `--conversation-cache-mib`: with
+  reused by a 139k prompt reported `cached_tokens=0`. Do not split the corpus into per-query prompts.
+  The 2026-12-28 DGX Spark A/B benchmark with a 1M window confirmed two distinct full
+  prefixes can remain resident on a suitably provisioned multi-slot Basalt server.
+- On that single-slot configuration, `x-session-id` did not change this, nor did `--conversation-cache-mib`: with
   `--max-running 1` there is one slot, and the cache holds one parked conversation regardless of
-  budget. Per-slot KV is ~13.8 KiB/token at `k8v4` (100k tokens ~1.3 GiB), so RAM is never what
-  blocks multiple prompts — the slot is.
+  budget. Historical per-slot KV usage was ~13.8 KiB/token at `k8v4` (100k tokens ~1.3 GiB).
+  On multi-slot servers, both slot availability and KV memory capacity matter.
 - The `shared-local` server emits chain-of-thought in separate `reasoning`/`reasoning_content`
   fields, not in `message.content`. The non-streaming `ask_endpoint` reads `content` only;
   `/ask/stream` forwards it as `thinking` for the collapsible UI. Do not switch to a raw-text
@@ -334,3 +338,6 @@ and why, link issues, and include the exact `curl` invocation plus response for 
 
 - `./benchmark.sh` pauses and restores the gateway and uses the existing local model. Keep the two fixed logical sessions and verify server-reported cached prompt tokens after both warmups; never assume a physical slot number or report invalid cache measurements as valid.
 - `BASE_SYSTEM` is the pre-map prefix; both variants use identical request parameters and the same intent suffix. Do not send corpus or answers outside the local engine. `benchmark-results/` is ignored. Use `python -m unittest discover -s cag-api/tests -p test_benchmark.py` for mocked streaming tests.
+
+- The 2026-12-28 three-repeat DGX Spark benchmark (66 valid LLM requests) measured 99.94%+ cache hits for both prefixes and 31.03/30.95 s median total time (base/map). The map is integrated as an optional navigation feature, not a correctness guarantee. Keep benchmark raw output local; see README for measured values and limitations.
+- Keep multi-step processing and validation orchestration outside CAG; the planned AI-Dashboard CAG skill consumes this gateway. Do not add a per-question harness or mutate the fixed prefix without explicit design approval.
