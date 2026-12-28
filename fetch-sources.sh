@@ -492,14 +492,15 @@ echo "Kész: $downloaded letöltve/konvertálva, $skipped kihagyva, $failed hib�
 
 if [[ "$restart" == true ]]; then
     echo "=> CAG frissítése építés nélkül"
-    if ! (cd "$ROOT_DIR" && docker compose up -d --no-build --force-recreate pdf-prep cag-api); then
+    if ! (cd "$ROOT_DIR" && docker compose up -d --no-build --force-recreate pdf-prep knowledge-prep cag-api); then
         echo "HIBA: a CAG építés nélküli újraindítása sikertelen." >&2
         exit 1
     fi
 else
-    echo "A CAG frissítéséhez futtasd: docker compose up -d --no-build --force-recreate pdf-prep cag-api"
+    echo "A CAG frissítéséhez futtasd: docker compose up -d --no-build --force-recreate pdf-prep knowledge-prep cag-api"
 fi
 
 if ((failed > 0)); then
     exit 1
 fi
+

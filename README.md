@@ -22,7 +22,7 @@ indítsd újra a konténereket:
 
 ```bash
 docker compose build
-docker compose up -d --no-build --force-recreate pdf-prep cag-api
+docker compose up -d --no-build --force-recreate pdf-prep knowledge-prep cag-api
 ```
 
 A `./start.sh` ugyan ezt elvégzi a modell-ellenőrzéssel és a korpusz kiírásával együtt.
@@ -140,7 +140,7 @@ az eredetit pedig a `pdf-archive/` mappába helyezi. A `--restart` építés né
 a CAG-ot. Ha nem adod meg, a letöltés után ezt futtathatod kézzel:
 
 ```bash
-docker compose up -d --no-build --force-recreate pdf-prep cag-api
+docker compose up -d --no-build --force-recreate pdf-prep knowledge-prep cag-api
 ```
 
 A `--no-restart` opció csak a letöltést és a HTML-konverziót végzi el; a konténert nem
@@ -324,12 +324,15 @@ teszt után javasolt.
 ```
 knowledge/  ──pdf-prep──▶  knowledge-txt/ + pdf-archive/
                               │
+                    knowledge-prep → /review/knowledge-map
+                              │
                     merge-knowledge.py (a gateway indulásakor)
                               ▼
                        knowledge-all/  ──▶  SYSTEM prompt  ──▶  shared-local
 ```
 
-A `cag-api` csak azután indul, hogy a `pdf-prep` sikeresen leállt. Bővebben: `AGENTS.md`.
+A `cag-api` csak a PDF-konverzió és a `knowledge-prep` térképépítés sikeres
+befejezése után indul. Bővebben: `AGENTS.md`.
 
 ## Ellenőrzött tudás kipróbálása
 
@@ -442,3 +445,58 @@ visszavonások csak a gateway újraindításakor lépnek életbe.
   a korpuszon kívül. Ha nincs megadva, a jóváhagyási funkció ki van kapcsolva.
 - Tesztek a repó gyökeréből, a gateway függőségei és pytest telepítése után:
   `python -m pytest -q cag-api/tests/test_review.py`. A modellhívások szimuláltak.
+
+## Hierarchikus tudástérkép (kísérleti feature)
+
+A `./start.sh` most három egymásra épülő lépést futtat:
+`pdf-prep → knowledge-prep → cag-api`. Az első lépés változatlanul PDF-ből
+szöveget állít elő; a második az eredeti, helyi szövegekhez navigációs
+térképet készít; a harmadik változatlan forrásokat olvas be és előmelegíti
+a teljes, új, fix rendszerpromptot.
+
+- A `knowledge-prep` az 8013-as porton már futó helyi modellt használja.
+  A szövegeket kb. 6000 tokenes, PDF-oldaljelöléseket megőrző blokkokra
+  osztja. Blokkonként rövid tematikus címkéket és leírást generál.
+  A dokumentum és az oldaltartomány az eredeti fájlból, nem a modelltől származik.
+- A cache a `review-data` volume `/review/knowledge-map` könyvtárában
+  található, külön a forrásoktól és az ember által jóváhagyott ismeretektől.
+  A dokumentum és blokk SHA-256 lenyomata, a séma, a modellazonosító és a
+  revízió alapján újrahasznosítja a változatlan eredményeket. A sikeres
+  blokkok mentése atomi; megszakítás után a következő indítás folytatható.
+  Megváltozott vagy törölt dokumentum régi térképe nem kerül a promptba.
+  Sikeres építés után a nem használt generált checkpointok törlődnek; az eredeti
+  források és a review adatbázis érintetlenek.
+- A rendszerprompt elején rövid témajegyzék, a végén dokumentumonkénti
+  oldaltartományos térkép áll. A teljes eredeti szöveg és dokumentumkatalógus
+  megmarad. A generált leírás navigációs segédlet, nem hiteles forrás;
+  a válasz bizonyítékait továbbra is az eredeti D/P- vagy jóváhagyott M-forrásra
+  kell alapozni.
+- A térkép legfeljebb `CAG_MAP_MAX_TOKENS` (alapból 20000), illetve a
+  bázis méretének 5%-a (kis korpusznál legfeljebb 512 tokenes alsó
+  térképkeret), és a hard limit 90%-os indítási küszöbe alatti szabad hely.
+  A térkép elhagyása vagy részleges betöltése nem töröl forrásszöveget.
+  A `/knowledge` válasz `base_knowledge_tokens` és `knowledge_map`
+  mezője külön jelzi a méretet, indexelt dokumentumokat, blokkokat és
+  ténylegesen betöltött blokkokat. Nem állítunk teljességet, ha ezek eltérnek.
+- Kérdésenként nincs további LLM-hívás; a friss térkép miatt az első
+  előmelegítés új prefixet tölt be. A következő kérdések azonos fix prefixet
+  kapnak. A cache-hit arányt a konkrét Basalt motoron kell ellenőrizni.
+
+Az első, nagy korpuszos térképépítés percekig vagy tovább tarthat.
+A `knowledge-prep` meghiúsulása leállítja az indulást, nem készít észrevétlenül
+hiányos új indexet. A következő indítás a korábban elkészült blokkokat felhasználja.
+Modellcsere esetén a `CAG_MAP_REVISION` értékét növeld (például
+`CAG_MAP_REVISION=2 ./start.sh`), és később is használd ugyanazt a revíziót.
+Az indítási várakozás a gateway előmelegítésére alapból 600 próbálkozás
+(2 másodperc szünettel), felülírható a `CAG_STARTUP_ATTEMPTS` változóval.
+
+```bash
+./start.sh
+docker compose logs -f knowledge-prep
+curl -s localhost:8091/knowledge | python3 -m json.tool
+```
+
+A generált térkép nem oldja meg önmagában a szarkazmusfelismerést vagy
+a hosszú kontextus pozíciófüggő hibáit. Ezeket a meglévő kérdéssorral
+és független referencia-találatokkal kell mérni. A Harness nem része ennek a branchnek.
+

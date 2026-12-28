@@ -15,6 +15,7 @@ from urllib.parse import urlparse
 
 import tiktoken
 from review import Review, document_ids
+from knowledge_map import render as render_knowledge_map
 from output_export import render_markdown
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi import FastAPI, HTTPException
@@ -125,7 +126,7 @@ def make_source(source_id, document, page=None, url=None):
     return source
 
 
-def load_knowledge(with_sources=False, versions=None):
+def load_knowledge(with_sources=False, versions=None, map_documents=None):
     parts = []
     sources = {}
     paths = sorted(glob.glob(f"{KDIR}/**/*.md", recursive=True) +
@@ -137,8 +138,11 @@ def load_knowledge(with_sources=False, versions=None):
         doc_id = ids[relative_path]
         with open(p, encoding="utf-8") as source_file:
             text = source_file.read()
+        version = hashlib.sha256(text.encode("utf-8")).hexdigest()
         if versions is not None:
-            versions[doc_id] = hashlib.sha256(text.encode("utf-8")).hexdigest()
+            versions[doc_id] = version
+        if map_documents is not None:
+            map_documents.append((doc_id, relative_path, version))
         document, url = source_details(relative_path)
         sources[doc_id] = make_source(doc_id, document, url=url)
         page_numbers = []
@@ -368,7 +372,9 @@ def est_tokens(text):
 
 # The prefix must remain byte-identical or the cache will not hit.
 DOCUMENT_VERSIONS = {}
-knowledge_prompt, SOURCE_INDEX = load_knowledge(with_sources=True, versions=DOCUMENT_VERSIONS)
+MAP_DOCUMENTS = []
+knowledge_prompt, SOURCE_INDEX = load_knowledge(
+    with_sources=True, versions=DOCUMENT_VERSIONS, map_documents=MAP_DOCUMENTS)
 DOCUMENT_CATALOG = [
     source for source_id, source in SOURCE_INDEX.items()
     if re.fullmatch(r"D\d+", source_id)
@@ -573,6 +579,23 @@ if not MODEL_CONTEXT:
     except Exception:
         MODEL_CONTEXT = 0
 CONTEXT_LIMIT = max(0, MODEL_CONTEXT - MAX_TOKENS) if MODEL_CONTEXT else 0
+# Navigation must never displace original sources or approved knowledge.
+BASE_KNOWLEDGE_TOKENS = est_tokens(SYSTEM) + CHATML_OVERHEAD_TOKENS
+MAP_BUDGET = min(max(0, int(os.getenv("CAG_MAP_MAX_TOKENS", "20000"))),
+                 max(512, BASE_KNOWLEDGE_TOKENS // 20))
+if CONTEXT_LIMIT:
+    MAP_BUDGET = min(MAP_BUDGET, max(0, int(CONTEXT_LIMIT * 0.90)
+                                     - BASE_KNOWLEDGE_TOKENS - 256))
+map_dir = os.getenv("CAG_MAP_DIR")
+core, tail, MAP_STATUS = render_knowledge_map(
+    MAP_DOCUMENTS, Path(map_dir) if map_dir else None,
+    os.getenv("LLM_MODEL", "shared-local"), os.getenv("CAG_MAP_REVISION", "1"),
+    est_tokens, MAP_BUDGET)
+if core or tail:
+    # Insert only at the trusted fixed boundary, not inside uploaded text.
+    before, marker, after = SYSTEM.partition("\n\n=== TUDÁSANYAG ===\n")
+    SYSTEM = before + core + marker + after + tail
+    print(f"knowledge-map: {MAP_STATUS}", flush=True)
 KNOWLEDGE_TOKENS = est_tokens(SYSTEM) + CHATML_OVERHEAD_TOKENS
 CONTEXT_OVERFLOW = (KNOWLEDGE_TOKENS - CONTEXT_LIMIT) if MODEL_CONTEXT else 0
 
@@ -622,6 +645,8 @@ def knowledge_payload():
             "review_enabled": review is not None,
             "active_approved": len(review.sources) if review else 0,
             "estimated_tokens": KNOWLEDGE_TOKENS,
+            "base_knowledge_tokens": BASE_KNOWLEDGE_TOKENS,
+            "knowledge_map": MAP_STATUS,
             "max_tokens": KNOWLEDGE_MAX_TOKENS,
             "configured_max_tokens": CONFIGURED_KNOWLEDGE_MAX_TOKENS or None,
             "warning_threshold": WARNING_THRESHOLD,
@@ -874,3 +899,4 @@ async def export_answer(payload: AnswerExport):
     filename = f"cag-valasz.{payload.format}"
     return Response(content, media_type=media_type,
                     headers={"Content-Disposition": f'attachment; filename="{filename}"'})
+

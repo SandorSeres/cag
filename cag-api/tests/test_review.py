@@ -785,3 +785,29 @@ def test_intent_guidance_preserves_prefix_and_original_memory(boot, endpoint):
         assert "VÁLASZADÁSI MÓDSZER" not in messages[0]["content"]
     assert calls[-1]["messages"][1] == {"role": "user", "content": first}
     assert mod.SYSTEM == prefix
+
+
+
+def test_navigation_is_fixed_validated_and_not_a_new_source(boot, tmp_path, monkeypatch):
+    import knowledge_map as km
+
+    cache = tmp_path / "map"
+    monkeypatch.setenv("CAG_MAP_DIR", str(cache))
+    km.build([tmp_path / "docs"], cache, "shared-local", "1", len,
+             lambda text: {"topics": ["TESZT TÉMA"], "summary": "Navigációs leírás."})
+    mod, client, _, calls = boot()
+    assert mod.SYSTEM.index("NAVIGÁCIÓS TÉMAJEGYZÉK") < mod.SYSTEM.index("=== TUDÁSANYAG ===")
+    assert mod.SYSTEM.index("HIERARCHIKUS TUDÁSTÉRKÉP") > mod.SYSTEM.index("DOKUMENTUMKATALÓGUS")
+    assert "[P03]\nEredeti." in mod.SYSTEM
+    assert "TESZT TÉMA" in mod.SYSTEM
+    assert set(mod.SOURCE_INDEX) == {"D001", "D001/P03"}
+    status = client.get("/knowledge").json()
+    assert status["knowledge_map"]["included_blocks"] == 1
+    assert status["estimated_tokens"] > status["base_knowledge_tokens"]
+    for question in ("Mi a tartalom?", "Másik kérdés?"):
+        assert client.post("/ask", json={"question": question}).status_code == 200
+    assert all(call["messages"][0]["content"] == mod.SYSTEM for call in calls)
+    (tmp_path / "docs" / "z.txt").write_text("[P05]\nÚj.", encoding="utf-8")
+    restarted, _, _, _ = boot()
+    assert "TESZT TÉMA" not in restarted.SYSTEM
+    assert "HIERARCHIKUS TUDÁSTÉRKÉP" not in restarted.SYSTEM

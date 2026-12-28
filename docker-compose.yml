@@ -22,6 +22,29 @@ services:
       - ./knowledge-txt:/txt-out
       - ./pdf-archive:/archive
 
+  # Offline navigation map: no requests are made for unchanged documents.
+  # Derived data lives in review-data, not in the original or merged knowledge trees.
+  knowledge-prep:
+    build: ./cag-api
+    <<: *runas
+    command: ["python", "-u", "knowledge_map.py"]
+    depends_on:
+      pdf-prep:
+        condition: service_completed_successfully
+    environment:
+      - LLM_URL=http://host.docker.internal:8013/v1
+      - LLM_MODEL=shared-local
+      - MERGE_SOURCES=/knowledge-src:/knowledge-txt
+      - CAG_MAP_DIR=/review/knowledge-map
+      - CAG_MAP_REVISION=${CAG_MAP_REVISION:-1}
+      - CAG_REASONING_EFFORT=${CAG_REASONING_EFFORT:-low}
+    volumes:
+      - ./knowledge:/knowledge-src:ro
+      - ./knowledge-txt:/knowledge-txt:ro
+      - review-data:/review
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
   # Do not start the LLM here: connect to the already running shared-local server
   # (basalt-qwen38-spark-basalt-1 -> host:8013). Do not add a vllm service.
   cag-api:
@@ -29,11 +52,14 @@ services:
     restart: unless-stopped
     <<: *runas
     depends_on:
-      pdf-prep:
+      knowledge-prep:
         condition: service_completed_successfully
     environment:
       - LLM_URL=http://host.docker.internal:8013/v1
       - LLM_MODEL=shared-local
+      - CAG_MAP_DIR=/review/knowledge-map
+      - CAG_MAP_REVISION=${CAG_MAP_REVISION:-1}
+      - CAG_MAP_MAX_TOKENS=${CAG_MAP_MAX_TOKENS:-20000}
       # Both .md/.txt sources and PDF-derived text are read from here.
       - REVIEW_DIR=/review
       - LOAD_APPROVED=${LOAD_APPROVED:-1}
@@ -69,3 +95,4 @@ services:
 volumes:
   knowledge-all:
   review-data:
+

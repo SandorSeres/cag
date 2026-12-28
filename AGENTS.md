@@ -7,10 +7,12 @@ container that exits before the gateway starts.
 
 ## Project Structure & Module Organization
 
-- `docker-compose.yml` — defines `pdf-prep` and `cag-api`. Do not add a `vllm` service here;
+- `docker-compose.yml` — defines `pdf-prep`, `knowledge-prep`, and `cag-api`. Do not add a `vllm` service here;
   the model server is owned by another stack (`basalt-qwen38-spark-basalt-1`, host port 8013).
 - `cag-api/app.py` — the whole API: knowledge loader, prompt, `/ask`, `/ask/stream`, and the
   chat UI at `/`.
+- `cag-api/knowledge_map.py` — offline local-model navigation map, content-addressed
+  checkpoints in review-data, and bounded deterministic rendering.
 - `cag-api/review.py` — suggestion storage, admin decisions, approved-knowledge export, and
   human-approved override metadata.
 - `cag-api/static/index.html` — the chat UI. Plain HTML/JS, no build step; served by
@@ -37,10 +39,10 @@ therefore starts with an empty corpus and `/ask` answers from nothing until some
 ## Build, Test, and Development Commands
 
 - `./start.sh` — the normal entry point. Checks the shared LLM first and refuses to start
-  without it, rebuilds, runs `pdf-prep`, waits for the gateway, then prints the corpus size.
+  without it, rebuilds, runs `pdf-prep` and `knowledge-prep`, waits for the gateway, then prints the corpus size.
   Override with `LLM_URL=` or `CAG_PORT=`.
 - `./stop.sh` — stop the stack, keeping the volume (see the non-root section for why).
-- `./logs.sh` — follow both services; `./logs.sh cag-api`, `./logs.sh pdf-prep -n 50`, or
+- `./logs.sh` — follow all services; `./logs.sh cag-api`, `./logs.sh pdf-prep -n 50`, or
   `./logs.sh --no-follow` for a snapshot.
 - `curl -s http://localhost:8013/v1/models` — confirm the shared LLM is up. It must list
   `shared-local`; CAG has no fallback if this server is down.
@@ -107,13 +109,13 @@ therefore starts with an empty corpus and `/ask` answers from nothing until some
   These measurements do not define a gateway default. Reasoning and answer share
   `CAG_MAX_TOKENS`, so long reasoning can still end with `finish_reason: length`; choose a value
   supported by the current model or raise the completion budget.
-- `CAG_UID` / `CAG_GID` — uid:gid both containers run as, default `1004:1004`, shared via the
+- `CAG_UID` / `CAG_GID` — uid:gid all containers run as, default `1004:1004`, shared via the
   `x-runas` anchor. Set it to your own `id -u`/`id -g` if that is not you, or the containers
   write files you cannot delete.
 
 ## Running as a Non-Root User
 
-Both containers run as `CAG_UID:CAG_GID`, so `knowledge-txt/`, `pdf-archive/` and the
+All containers run as `CAG_UID:CAG_GID`, so `knowledge-txt/`, `pdf-archive/` and the
 `knowledge-all` volume stay owned by the human, not root. Two Docker behaviours make this
 non-obvious, and both already bit this repo:
 
@@ -244,7 +246,8 @@ the gateway about text that exists only in the PDF.
   writeable because it moves files out of it; the gateway's own mount (`/knowledge-src`) is `:ro`.
   `convert_pdf.py` splits `pdftotext`'s form-feed page boundaries and writes `[Pxx]` markers;
   the API builds the document/page source index from those markers.
-- `cag-api` starts only after `pdf-prep` exits 0 (`service_completed_successfully`). If every PDF
+- `knowledge-prep` starts only after `pdf-prep` exits 0; `cag-api` starts only after
+  `knowledge-prep` exits 0 (`service_completed_successfully`). If every PDF
   fails to convert, `convert.sh` exits 1, so the gateway cannot start on empty knowledge. Scanned
   or image PDFs are not extractable by `pdftotext` and need OCR, not this pipeline.
 - A converted PDF is **moved** (`mv`) out of `knowledge/` into `pdf-archive/`, so no PDF is on
@@ -264,6 +267,16 @@ the gateway about text that exists only in the PDF.
   twice in the corpus. Keep that filter: the gateway reads every file it globs as text, so a stray
   binary would be pasted into the prompt verbatim.
 - The corpus is read once at import into `SYSTEM`, so corpus changes need a restart.
+- The one-shot map builder reads the same visible text files in the same source precedence,
+  creates page-aware semantic navigation entries with the existing local LLM, and writes
+  only under `/review/knowledge-map`. The loader accepts entries only for matching content
+  digest and schema/model/revision signature, then adds a bounded core topic list and
+  map at the prefix boundaries. Never expose a generated map as a new D/M source or let
+  it override approved knowledge. Keep the original text intact. Map preparation must
+  finish before warmup, and must not run per request or mutate a live prefix.
+- `CAG_MAP_REVISION` must be changed when the served model changes under the same ID.
+  `CAG_MAP_MAX_TOKENS` caps the map in the prompt (default 20000, further limited by
+  corpus size and context headroom). Run `python -m pytest -q cag-api/tests`.
 - `/ask/stream` filters the upstream SSE: it drops `: keep-alive` comment lines,
   forwards `delta.reasoning` or `delta.reasoning_content` as `thinking` NDJSON events,
   and forwards only `delta.content` as `token` NDJSON events. The final `done` event includes
@@ -314,3 +327,4 @@ scoped subjects such as `api: raise default max_tokens` or `compose: retarget mo
 should state what changed
 and why, link issues, and include the exact `curl` invocation plus response for any change to
 `/ask` or the prompt.
+

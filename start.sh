@@ -27,15 +27,15 @@ if ! curl -fsS -m 10 "$LLM_URL/v1/models" 2>/dev/null | grep -q shared-local; th
 fi
 echo "   rendben"
 
-echo "=> epites es inditas (pdf-prep -> cag-api)"
+echo "=> epites es inditas (pdf-prep -> knowledge-prep -> cag-api)"
 # Build output would hide the short status, so show more only on errors.
-docker compose up -d --build --quiet-pull > /dev/null
+docker compose up -d --build --force-recreate --quiet-pull > /dev/null
 docker compose ps --format '   {{.Service}}\t{{.Status}}'
 
 echo "=> varakozas a gateway-re: http://localhost:$CAG_PORT"
-attempts=60
+attempts=${CAG_STARTUP_ATTEMPTS:-600}
 if (( CAG_SHARED_SESSIONS )); then
-    attempts=$((60 + 150 * CAG_SHARED_SESSIONS))
+    attempts=$((attempts + 150 * CAG_SHARED_SESSIONS))
 fi
 for _ in $(seq 1 "$attempts"); do
     if curl -fsS -m 3 "http://localhost:$CAG_PORT/knowledge" >/dev/null 2>&1; then
@@ -81,3 +81,4 @@ done
 echo "HIBA: a gateway a várakozási időn belül nem lett elerheto a $CAG_PORT porton." >&2
 echo "     A naplok: docker compose ps -a  es  ./logs.sh" >&2
 exit 1
+
