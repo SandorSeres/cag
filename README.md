@@ -292,6 +292,13 @@ Mindegyik a `docker-compose.yml`-ben van, és a shellből felülírható:
 A corpus méretét elsősorban a válaszido korlátozza, nem az ablak: a szerver egy slotos, így
 30k token ~15 s, 109k ~60 s. Az induláskor a `start.sh` ki is írja a becsült időt.
 
+A modellnek küldött aktuális kérdés végén a gateway rövid válaszadási módszert
+ad: a szándék, a hatókör és a teljességi igény azonosítását, a találatok
+tartalmi ellenőrzését, valamint a tények és értelmezések elkülönítését kéri.
+Ez nem külön LLM-hívás, nem módosítja a stabil rendszerpromptot vagy az eltárolt
+beszélgetési előzményeket. Nem garantál teljes körű felismerést; a teljességet
+csak igazolható esetben szabad állítani. A közvetlen katalógusválaszok változatlanok.
+
 A hard korlát a modell által jelentett kontextusablak és a `CAG_MAX_TOKENS` különbsége:
 `modell_context − CAG_MAX_TOKENS`. Ezt a `/knowledge` `context_limit` mezője adja; a gateway
 először a szerver `/health`, szükség esetén `/v1/models` válaszából olvassa ki.

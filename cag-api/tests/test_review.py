@@ -310,14 +310,14 @@ def test_conversation_memory_keeps_last_three_pairs_and_preserves_system(boot):
 
 
 def test_conversation_memory_is_isolated_and_optional(boot):
-    _, client, _, calls = boot()
+    module, client, _, calls = boot()
     client.post("/ask", json={"question": "A kérdés", "conversation_id": "a"})
     client.post("/ask", json={"question": "B kérdés", "conversation_id": "b"})
     client.post("/ask", json={"question": "A következő", "conversation_id": "a"})
     messages = calls[-1]["messages"]
     assert messages[1]["content"] == "A kérdés"
     assert messages[2]["role"] == "assistant"
-    assert messages[3]["content"] == "A következő"
+    assert messages[3]["content"] == "A következő" + module.INTENT_GUIDANCE
     assert "B kérdés" not in [message["content"] for message in messages]
 
     client.post("/ask", json={"question": "Nincs azonosító"})
@@ -765,3 +765,23 @@ def test_mixed_catalog_requests_reach_model(boot, tmp_path, endpoint, question):
     assert "Minden részkérdésre" in user["content"]
     if "Fekete" in question:
         assert "[D001] — 292 PDF-oldal" in user["content"]
+
+
+@pytest.mark.parametrize("endpoint", ["/ask", "/ask/stream"])
+def test_intent_guidance_preserves_prefix_and_original_memory(boot, endpoint):
+    mod, client, _, calls = boot()
+    prefix = mod.SYSTEM
+    first = "Keress minden kockázatot."
+    second = "What is the evidence?"
+    for question in (first, second):
+        response = client.post(endpoint, json={
+            "question": question, "conversation_id": "intent-test"})
+        assert response.status_code == 200
+    assert len(calls) == 2
+    for call, question in zip(calls, (first, second)):
+        messages = call["messages"]
+        assert messages[0] == {"role": "system", "content": prefix}
+        assert messages[-1] == {"role": "user", "content": question + mod.INTENT_GUIDANCE}
+        assert "VÁLASZADÁSI MÓDSZER" not in messages[0]["content"]
+    assert calls[-1]["messages"][1] == {"role": "user", "content": first}
+    assert mod.SYSTEM == prefix

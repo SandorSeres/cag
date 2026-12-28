@@ -698,10 +698,26 @@ async def knowledge_status():
     return knowledge_payload()
 
 
+# Keep the response method after the stable knowledge prefix, not in SYSTEM.
+INTENT_GUIDANCE = (
+    "\n\n=== VÁLASZADÁSI MÓDSZER ===\n"
+    "Válaszadás előtt azonosítsd a felhasználó szándékát, a feladat típusát, "
+    "hatókörét, tartalmi feltételeit és teljességi követelményét. "
+    "Válassz ezeknek megfelelő feldolgozási stratégiát; egyszerű kérdésre válaszolj közvetlenül. "
+    "Minden találatnál ellenőrizd, hogy valóban megfelel-e a kérdés feltételeinek; "
+    "a csak hasonló, de nem megfelelő találatokat hagyd ki. "
+    "Különítsd el a forrásban szereplő tényeket, a következtetéseket és a bizonytalan értelmezéseket. "
+    "Ne állítsd, hogy teljes körű elemzést végeztél, ha annak teljessége nem igazolható. "
+    "Ha nincs megfelelő találat, ezt jelezd. "
+    "Ne adj külön szándékelemzést, hacsak a felhasználó nem kéri; "
+    "a kért választ add a kérdés nyelvén."
+)
+
+
 def request_body(q: str, max_tokens=None, stream=False, conversation_id=None):
     messages = [{"role": "system", "content": SYSTEM}]
     messages.extend(conversation_history(conversation_id))
-    messages.append({"role": "user", "content": q})
+    messages.append({"role": "user", "content": q + INTENT_GUIDANCE})
     body = {
         "model": os.environ.get("LLM_MODEL", "shared-local"),
         "messages": messages,
