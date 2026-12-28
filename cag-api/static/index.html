@@ -34,11 +34,13 @@
                    white-space:pre-wrap; overflow-wrap:anywhere; }
   form { position:fixed; bottom:0; left:0; right:0; background:var(--bg);
          border-top:1px solid var(--line); padding:12px 16px; }
-  form .in { max-width:820px; margin:0 auto; display:flex; gap:10px; }
-  input { flex:1; background:var(--bot); color:var(--fg); border:1px solid var(--line);
-          border-radius:8px; padding:12px; font:inherit; }
+  form .in { max-width:820px; margin:0 auto; display:flex; gap:10px; align-items:flex-start; }
+  input, #q { flex:1; background:var(--bot); color:var(--fg); border:1px solid var(--line);
+              border-radius:8px; padding:12px; font:inherit; }
+  #q { min-height:48px; max-height:180px; resize:none; overflow-y:auto; }
   button { background:var(--button); color:var(--button-fg); border:0; border-radius:8px; padding:0 20px;
            font:inherit; cursor:pointer; }
+  #send { height:48px; flex-shrink:0; }
   button:disabled { opacity:.5; cursor:default; }
   a, .suggest { color:var(--link); }
   .suggest { background:none; padding:6px 0; font-size:14px; }
@@ -46,7 +48,7 @@
   dialog::backdrop { background:#0009; }
   dialog textarea, dialog input { width:100%; margin:6px 0 14px; color:inherit; background:var(--bg); font:inherit; padding:10px; border:1px solid var(--dialog-border); border-radius:6px; }
   dialog button { padding:9px 14px; }
-  input { min-width:0; }
+  input, #q { min-width:0; }
   .header-controls { display:flex; align-items:center; justify-content:flex-end; gap:10px; flex-wrap:wrap; }
   #admin { margin-right:auto; }
   .language-switch { display:inline-flex; align-items:center; gap:6px; font-size:13px; color:var(--dim); }
@@ -83,7 +85,7 @@
 </div>
 <form id="f">
   <div class="in">
-    <input id="q" autocomplete="off" data-i18n-placeholder="chat.placeholder" placeholder="Kérdezz a tudásanyagból…" required>
+    <textarea id="q" rows="1" autocomplete="off" data-i18n-placeholder="chat.placeholder" placeholder="Kérdezz a tudásanyagból…" required></textarea>
     <button id="send" type="submit" data-i18n="chat.send">Küldés</button>
   </div>
 </form>
@@ -104,6 +106,19 @@ const statusEl = document.getElementById('status');
 const input = document.getElementById('q');
 const send = document.getElementById('send');
 const problem = document.getElementById('problem');
+
+function resizeQuestionInput() {
+  input.style.height = 'auto';
+  input.style.height = `${input.scrollHeight}px`;
+}
+
+input.addEventListener('input', resizeQuestionInput);
+input.addEventListener('keydown', event => {
+  if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+    event.preventDefault();
+    document.getElementById('f').requestSubmit();
+  }
+});
 
 const conversationKey = 'cag.conversationId';
 let conversationId = localStorage.getItem(conversationKey);
@@ -345,6 +360,7 @@ document.getElementById('f').addEventListener('submit', async event => {
   const question = input.value.trim();
   if (!question) return;
   input.value = '';
+  resizeQuestionInput();
   send.disabled = true;
 
   bubble('me', question);
@@ -493,6 +509,7 @@ document.getElementById('f').addEventListener('submit', async event => {
 });
 
 refreshStatus();
+resizeQuestionInput();
 input.focus();
 </script>
 </body>
