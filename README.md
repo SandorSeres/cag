@@ -746,12 +746,23 @@ helyett természetes nyelvű állításjelöltek kerülnek a prefixbe. A nyers r
 nem kerül melléjük, mert az visszahozná az elvetett zajt.
 
 - Blokkonként a helyi `shared-local` modell az eredeti kb. 6000 tokenes
-  szöveget és a nyers kapcsolat-/névjelölteket együtt kapja meg. Ki kell
-  szűrnie a jelentéktelen, hibás és félreérthető jelölteket, a tulajdonságokat
+  szöveget és a nyers kapcsolat-/névjelölteket együtt kapja meg. Ha aktív
+  a hierarchikus réteg, az azonos forráslenyomathoz és oldaltartományhoz
+  tartozó hierarchikus témák és összefoglaló is bekerülnek, valamint
+  legfeljebb négy, név- vagy témaegyezés alapján rangsorolt távolabbi
+  bejegyzés ugyanabból a dokumentumból. A cél a hierarchikus összefoglaló
+  **kiegészítése**, nem annak megismétlése. A fontos, pontosabb vagy
+  távoli kapcsolatot segítő ismétlések megmaradhatnak: a hierarchikus
+  térkép is hiányos vagy keret miatt csonka lehet. Ki kell szűrnie a
+  jelentéktelen, hibás és félreérthető jelölteket, a tulajdonságokat
   természetes nyelven kell megfogalmaznia; a tagadás, bizonytalanság,
   feltételek és szerepek megőrzése kötelező. Nincs elvárt tömörítési arány.
-- Az eredmény minden állításához jelöltazonosító és szó szerinti, a
-  forrásban megtalálható bizonyítékrészlet szükséges. A program
+- Minden állításhoz szó szerinti, az **aktuális eredeti blokkban**
+  megtalálható bizonyítékrészlet szükséges. A nyers jelöltazonosító
+  felülvizsgálatkor kötelező. Hierarchikus módban a modell új, fontos,
+  a nyers térképből kimaradt állítást is felvehet üres jelöltlistával,
+  de csak az eredeti blokk bizonyítéka alapján. A hierarchikus összefoglaló
+  és a távoli bejegyzések nem bizonyítékok. A program
   ellenőrzi a jelölt hivatkozását, a bizonyíték szöveghűségét és az
   entitások előfordulását. Ez **lexikai ellenőrzés és modellalapú
   felülvizsgálat, nem független szemantikai bizonyítás**.
@@ -763,8 +774,14 @@ nem kerül melléjük, mert az visszahozná az elvetett zajt.
   lépés. Az azonosságot az eredeti szövegben kell igazolni.
 - A nyers térkép checkpointjai változatlanul felhasználhatók. A felülvizsgált
   eredmény külön `/review/semantic-denoise` alatt van, a nyers jelöltek,
-  az eredeti blokkok, a modell, a prompt és a revízió lenyomatához kötve.
-  Megváltozott forrás vagy nyers térkép esetén a megfelelő blokk újrafut.
+  az eredeti blokkok, a felhasznált hierarchikus kontextus, a modell,
+  a prompt és a revízió lenyomatához kötve. A hierarchikus mód a
+  `/review/semantic-denoise/hierarchy-aware` alkönyvtárba ment. A csak
+  szemantikus és a hierarchikus+szemantikus mód checkpointjai külön
+  megmaradnak. Megváltozott forrás, nyers térkép vagy felhasznált
+  hierarchikus kontextus esetén az érintett blokk újrafut. Az új
+  2-es denoise séma egyszeri újrafeldolgozást igényel, a nyers és a
+  hierarchikus checkpointok változatlanul felhasználhatók.
   Hibás dokumentumnál nem publikálunk részleges eredményt; az indítás
   hibával megáll, újrapróbálható. Egy sikeresen felülvizsgált blokkban
   a modell szándékosan elvethet akár minden jelöltet.
@@ -791,14 +808,22 @@ curl -s localhost:8091/knowledge | python3 -m json.tool
 A feature ágon a zajszűrés alapból bekapcsolt, ha a kapcsolati réteg aktív.
 A `CAG_SEMANTIC_DENOISE=0 ./start.sh` visszaállítja a nyers kapcsolati
 prefixet a checkpointok törlése nélkül. Ha `CAG_RELATION_MAP=0`, a
-zajszűrés sem fut. A hierarchikus réteg ettől független.
+zajszűrés sem fut. `CAG_KNOWLEDGE_MAP=0` esetén a zajszűrés
+önállóan működik, hierarchikus viszonyítás és új jelölt nélküli
+állításkinyerés nélkül. Aktív, de hiányos vagy elavult hierarchikus
+térkép esetén nincs észrevétlen visszaesés: az indítás megáll.
 
 A `relation_map.included_in_prefix` jelzi, hogy a nyers réteg valóban
 bekerült-e; a `semantic_denoise.enabled`, `indexed_documents`, `blocks`,
 `candidate_relations`, `retained_candidates`, `omitted_candidates`,
-`invalid_rows`, `facts`, `included_facts` és `tokens` az új réteg
+`invalid_rows`, `facts`, `included_facts`, `hierarchy_aware`,
+`new_facts` és `tokens` az új réteg
 állapotát jelzik. A jelöltszám blokkonként számolt, nem feltétlenül egyedi
-kapcsolat; az elvetett jelölt nem szükségszerűen hibás. A metrikák nem
+kapcsolat; az elvetett jelölt nem szükségszerűen hibás. A
+`new_facts` a hierarchikus módban a nyers jelöltek nélkül felvett,
+lexikailag ellenőrzött állítássorok száma a dokumentumszintű
+deduplikálás és prefixkeret alkalmazása előtt
+(a renderelt állítások száma ettől eltérhet). A metrikák nem
 pontossági százalékok.
 
 ### A/B mérés, minőségellenőrzés
@@ -831,5 +856,5 @@ A promptban lévő állításjelölteket és a checkpointokban tárolt szó szer
 bizonyítékokat ellenőrizd az eredeti forrásokkal. Külön mérd a hibás
 állításokat, a helyesen megtartott fontos információkat, a tévesen
 eldobott információkat, a névfeloldást és a távoli források megtalálását.
-A kisebb rétegméret önmagában nem siker. A feature tényleges minősége
+A kisebb rétegméret önmagában nem siker. A módosított, hierarchiát is használó feature tényleges minősége
 és futásideje még nincs Sparkon validálva.

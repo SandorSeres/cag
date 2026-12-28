@@ -371,13 +371,19 @@ and why, link issues, and include the exact `curl` invocation plus response for 
   (`CAG_SEMANTIC_DENOISE=1` in Compose; requires the relation layer). It replaces the raw
   relation tail, never appends noise alongside the reviewed facts. Preserve raw checkpoints
   and keep the base and hierarchy prefixes identical. No per-request model calls.
-- Use the original block and indexed raw candidates as untrusted data. Review for semantic
-  fidelity, not compression. Require source-verbatim evidence, candidate indices and entity
-  anchors; preserve uncertainty, negation, direction, conditions and attribution. Model
+- Use the original block, indexed raw candidates and (if enabled) the source/version-aligned
+  hierarchy entry plus up to four deterministic same-document distant matching entries as
+  untrusted data. Review for semantic fidelity, not compression. Prefer complementary evidence
+  to trivial repetitions; preserve important overlap and do not assume hierarchy coverage.
+  Require original-block verbatim evidence and entity anchors; existing candidate indices are
+  required for reviewed raw facts. In hierarchy-aware mode only, allow empty candidate indices
+  for important newly discovered facts grounded in the original block. Distant summaries are
+  navigation hints, never evidence; preserve uncertainty, negation, direction, conditions and attribution. Model
   review plus lexical validation does not establish semantic truth. Do not infer identity
   across documents or create a new authoritative source.
-- Cache in `/review/semantic-denoise`, signed against model/prompt/revision and source/raw
-  digests. Never publish partial, stale or failed documents; fail enabled preparation
+- Cache in `/review/semantic-denoise` (hierarchy-aware mode in its own subdirectory), signed
+  against model/prompt/revision and source/raw/selected hierarchy context digests. The raw
+  and hierarchy builders retain their signatures. A changed context invalidates affected blocks. Never publish partial, stale or failed documents; fail enabled preparation
   explicitly rather than silently reverting to raw relations. Disabling retains checkpoints.
 - `CAG_DENOISE_MAX_TOKENS` defaults to 40000, bounded by context headroom, not a compression
   target. Report candidate counts, coverage and included facts separately from accuracy.

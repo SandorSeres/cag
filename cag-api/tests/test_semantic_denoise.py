@@ -168,3 +168,167 @@ def test_prep_respects_switch_and_reuses_raw(tmp_path, monkeypatch):
     monkeypatch.setenv("CAG_RELATION_MAP", "0")
     km.main()
     assert calls == ["denoise"]
+
+
+def test_new_source_fact_allowed_only_with_hierarchy():
+    empty = {"mentions": [], "relations": []}
+    value = {"mentions": [], "facts": [{**CLEAN["facts"][0], "candidates": []}]}
+    assert sd.validate(value, empty, TEXT)["invalid"] == 1
+    assert sd.validate(value, empty, TEXT, allow_new=True)["facts"][0]["statement"] == QUOTE
+    assert sd.validate(value, empty, "other source text", allow_new=True)["invalid"] == 1
+
+
+def test_context_selects_distant_entries_and_checks_alignment(monkeypatch, tmp_path):
+    blocks = [
+        {"topics": ["Evila"], "summary": "Evila a bányában.", "pages": [1]},
+        {"topics": ["Evila"], "summary": "Közvetlen szomszéd.", "pages": [2]},
+        {"topics": ["Evila"], "summary": "Evila új neve.", "pages": [3]},
+        {"topics": ["Kőszén"], "summary": "Másik téma.", "pages": [4]},
+        {"topics": ["Evila"], "summary": "Evila visszatér.", "pages": [5]},
+    ]
+    candidates = [{"mentions": [], "relations": [], "pages": b["pages"]} for b in blocks]
+    monkeypatch.setattr(km, "load_document", lambda *args: blocks)
+    contexts = sd.hierarchy_contexts(tmp_path, "a.txt", "version", "local", "1", candidates)
+    assert contexts[0]["current"]["block"] == 1
+    assert [b["block"] for b in contexts[0]["related"]] == [5, 3]
+    assert contexts == sd.hierarchy_contexts(tmp_path, "a.txt", "version", "local", "1", candidates)
+    assert sd.hierarchy_contexts(None, "a.txt", "version", "local", "1", candidates) == [None] * 5
+    candidates[0]["pages"] = [42]
+    assert sd.hierarchy_contexts(tmp_path, "a.txt", "version", "local", "1", candidates) is None
+
+
+def test_hierarchy_aware_build_cache_and_independent_mode(tmp_path):
+    root, raw_cache, cleaned = fixture(tmp_path)
+    maps = tmp_path / "maps"
+    km.build([root], maps, "shared-local", "1", len,
+             lambda _: {"topics": ["Evila"], "summary": "Evila szerepe."})
+    docs = [("D001", "a.txt", km.digest(TEXT))]
+    calls = []
+    def extract(piece, candidate, context=None):
+        calls.append(context)
+        return sd.validate(CLEAN, candidate, piece, allow_new=context is not None)
+    args = ([root], raw_cache, cleaned, "shared-local", "1", len, extract)
+    render_args = (docs, raw_cache, cleaned, "shared-local", "1", len, 10000)
+    assert sd.build(*args)["generated_blocks"] == 1
+    assert calls == [None]
+    assert sd.build(*args, hierarchy_cache=maps)["generated_blocks"] == 1
+    assert calls[1]["current"]["summary"] == "Evila szerepe."
+    assert sd.render(*render_args, hierarchy_cache=maps)[1]["hierarchy_aware"]
+    assert sd.render(*render_args, hierarchy_cache=maps)[1]["included_facts"] == 1
+    assert not sd.render(*render_args)[1]["hierarchy_aware"]
+    assert sd.build(*args, hierarchy_cache=maps)["reused"] == 1
+    assert sd.build(*args)["reused"] == 1 and len(calls) == 2
+    # Change only a hierarchy entry; raw relation and original source stay unchanged.
+    manifest = km.document_file(maps, "a.txt")
+    data = km.read_json(manifest)
+    data["blocks"][0]["summary"] = "Megváltozott térkép."
+    km.write_json(manifest, data)
+    assert sd.render(*render_args, hierarchy_cache=maps)[1]["indexed_documents"] == 0
+    assert sd.render(*render_args)[1]["indexed_documents"] == 1
+    assert sd.build(*args, hierarchy_cache=maps)["generated_blocks"] == 1
+    assert calls[-1]["current"]["summary"] == "Megváltozott térkép."
+    assert sd.build(*args, hierarchy_cache=maps)["reused"] == 1
+    # Missing hierarchy does not silently fall back.
+    manifest.unlink()
+    assert sd.build(*args, hierarchy_cache=maps)["failed_documents"] == 1
+
+
+def test_hierarchy_aware_discovers_with_empty_candidates(tmp_path):
+    root, raw_cache, cleaned = fixture(tmp_path)
+    maps = tmp_path / "maps"
+    km.build([root], maps, "shared-local", "1", len,
+             lambda _: {"topics": ["Evila"], "summary": "Evila szerepe."})
+    # Simulate first stage missing all useful relations AND names.
+    manifest = km.document_file(raw_cache, "a.txt")
+    data = km.read_json(manifest)
+    data["blocks"][0]["relations"] = []
+    data["blocks"][0]["mentions"] = []
+    km.write_json(manifest, data)
+    calls = []
+    def extract(piece, candidate, context):
+        calls.append(context)
+        fact = {**CLEAN["facts"][0], "candidates": []}
+        return sd.validate({"mentions": [], "facts": [fact]}, candidate, piece, allow_new=True)
+    stats = sd.build([root], raw_cache, cleaned, "shared-local", "1", len, extract, hierarchy_cache=maps)
+    assert stats["generated_blocks"] == 1 and len(calls) == 1
+    tail, status = sd.render([("D001", "a.txt", km.digest(TEXT))], raw_cache, cleaned,
+                             "shared-local", "1", len, 10000, hierarchy_cache=maps)
+    assert QUOTE in tail and status["new_facts"] == 1 and status["candidate_relations"] == 0
+
+
+def test_model_hierarchy_payload(tmp_path):
+    import json
+    context = {"current": {"block": 1, "topics": ["Evila"], "summary": "Evila."}, "related": []}
+    def handler(request):
+        body = json.loads(request.content)
+        payload = json.loads(body["messages"][1]["content"])
+        assert payload["source"] == TEXT and payload["hierarchy_context"] == context
+        assert payload["relations"] == RAW["relations"]
+        return httpx.Response(200, json={"choices": [{"finish_reason": "stop",
+            "message": {"content": json.dumps({"mentions": [], "facts": [
+                {**CLEAN["facts"][0], "candidates": []}]})}}]})
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        value = sd.model_entry(client, "http://mock/v1", "shared-local", TEXT, RAW, "low", context)
+    assert value["facts"][0]["candidates"] == [] and value["invalid"] == 0
+
+
+def test_gateway_hierarchy_aware_prefix(tmp_path, monkeypatch):
+    import tiktoken
+    count = lambda text: len(tiktoken.get_encoding("o200k_base").encode_ordinary(text))
+    root, raw_cache, cleaned = fixture(tmp_path, count)
+    maps = tmp_path / "maps"
+    km.build([root], maps, "shared-local", "1", count, lambda _: {
+        "topics": ["Evila"], "summary": "Evila szerepe."})
+    sd.build([root], raw_cache, cleaned, "shared-local", "1", count,
+             lambda text, candidate, context: sd.validate(CLEAN, candidate, text, allow_new=True),
+             hierarchy_cache=maps)
+    for k, v in {"LLM_URL": "http://unused/v1", "KNOWLEDGE_DIR": str(root), "MERGE_SOURCES": "",
+                 "REVIEW_DIR": "", "LLM_CONTEXT_TOKENS": "65536", "LLM_MODEL": "shared-local",
+                 "CAG_RELATION_DIR": str(raw_cache), "CAG_DENOISE_DIR": str(cleaned),
+                 "CAG_MAP_DIR": str(maps), "CAG_KNOWLEDGE_MAP": "1", "CAG_RELATION_MAP": "1",
+                 "CAG_MAP_REVISION": "1", "CAG_SEMANTIC_DENOISE": "1"}.items():
+        monkeypatch.setenv(k, v)
+    async_client = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: async_client(trust_env=False, **kw))
+    try:
+        sys.modules.pop("app", None)
+        mod = importlib.import_module("app")
+        assert mod.DENOISE_STATUS["hierarchy_aware"] and mod.DENOISE_STATUS["indexed_documents"] == 1
+        assert mod.SYSTEM == mod.MAP_SYSTEM + mod.denoise_tail
+        assert mod.MAP_SYSTEM != mod.BASE_SYSTEM
+        assert mod.RAW_RELATION_SYSTEM != mod.SYSTEM
+        assert mod.request_body("x")["messages"][0]["content"] == mod.request_body("y")["messages"][0]["content"]
+    finally:
+        sys.modules.pop("app", None)
+
+
+def test_prep_passes_hierarchy_to_model(tmp_path, monkeypatch):
+    root, raw_cache, cleaned = fixture(tmp_path)
+    maps = tmp_path / "maps"
+    calls = []
+    def extract(client, url, model, text, candidate, effort, context):
+        calls.append(context)
+        return sd.validate(CLEAN, candidate, text, allow_new=context is not None)
+    monkeypatch.setattr(km, "model_entry", lambda *args: {
+        "topics": ["Evila"], "summary": "Evila szerepe."})
+    monkeypatch.setattr(sd, "model_entry", extract)
+    def unexpected(*args):
+        raise AssertionError("raw extraction should be reused")
+    monkeypatch.setattr(rm, "model_entry", unexpected)
+    for k, v in {"LLM_URL": "http://unused/v1", "KNOWLEDGE_DIR": str(root), "MERGE_SOURCES": "",
+                 "LLM_MODEL": "shared-local", "CAG_RELATION_DIR": str(raw_cache),
+                 "CAG_DENOISE_DIR": str(cleaned), "CAG_MAP_DIR": str(maps),
+                 "CAG_KNOWLEDGE_MAP": "1", "CAG_RELATION_MAP": "1",
+                 "CAG_MAP_REVISION": "1", "CAG_SEMANTIC_DENOISE": "1"}.items():
+        monkeypatch.setenv(k, v)
+    km.main()
+    assert len(calls) == 1 and calls[0]["current"]["summary"] == "Evila szerepe."
+    km.main()
+    assert len(calls) == 1
+    # Standalone remains a supported independent variant with separate checkpoints.
+    monkeypatch.setenv("CAG_KNOWLEDGE_MAP", "0")
+    km.main()
+    assert len(calls) == 2 and calls[1] is None
+    monkeypatch.setenv("CAG_KNOWLEDGE_MAP", "1")
+    km.main()
+    assert len(calls) == 2

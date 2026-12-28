@@ -349,9 +349,10 @@ def main():
                 import semantic_denoise
                 denoise_stats = semantic_denoise.build(
                     roots, relation_cache, denoise_cache, model, revision, count,
-                    lambda text, candidates: semantic_denoise.model_entry(
+                    lambda text, candidates, context=None: semantic_denoise.model_entry(
                         client, os.environ["LLM_URL"], model, text, candidates,
-                        os.getenv("CAG_REASONING_EFFORT", "")))
+                        os.getenv("CAG_REASONING_EFFORT", ""), context),
+                    hierarchy_cache=cache)
                 print("semantic-denoise:", json.dumps(denoise_stats), flush=True)
                 if denoise_stats["failed_documents"]:
                     raise RuntimeError("Incomplete semantic denoise; retry preparation or disable CAG_SEMANTIC_DENOISE.")

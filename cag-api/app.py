@@ -629,7 +629,7 @@ if CONTEXT_LIMIT:
 denoise_tail, DENOISE_STATUS = render_semantic_denoise(
     MAP_DOCUMENTS, relation_dir, denoise_dir,
     os.getenv("LLM_MODEL", "shared-local"), os.getenv("CAG_MAP_REVISION", "1"),
-    est_tokens, DENOISE_BUDGET)
+    est_tokens, DENOISE_BUDGET, hierarchy_cache=map_dir)
 DENOISE_STATUS["enabled"] = denoise_dir is not None
 DENOISE_STATUS["budget_tokens"] = DENOISE_BUDGET if denoise_dir is not None else 0
 RELATION_STATUS["included_in_prefix"] = relation_dir is not None and denoise_dir is None
