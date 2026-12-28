@@ -37,6 +37,8 @@ services:
       - MERGE_SOURCES=/knowledge-src:/knowledge-txt
       - CAG_MAP_DIR=/review/knowledge-map
       - CAG_MAP_REVISION=${CAG_MAP_REVISION:-1}
+      - CAG_RELATION_DIR=/review/relation-map
+      - CAG_RELATION_MAP=${CAG_RELATION_MAP:-1}
       - CAG_REASONING_EFFORT=${CAG_REASONING_EFFORT:-low}
     volumes:
       - ./knowledge:/knowledge-src:ro
@@ -59,8 +61,11 @@ services:
       - LLM_MODEL=shared-local
       - CAG_MAP_DIR=/review/knowledge-map
       - CAG_MAP_REVISION=${CAG_MAP_REVISION:-1}
+      - CAG_RELATION_DIR=/review/relation-map
+      - CAG_RELATION_MAP=${CAG_RELATION_MAP:-1}
       - CAG_KNOWLEDGE_MAP=${CAG_KNOWLEDGE_MAP:-1}
       - CAG_MAP_MAX_TOKENS=${CAG_MAP_MAX_TOKENS:-20000}
+      - CAG_RELATION_MAX_TOKENS=${CAG_RELATION_MAX_TOKENS:-20000}
       # Both .md/.txt sources and PDF-derived text are read from here.
       - REVIEW_DIR=/review
       - LOAD_APPROVED=${LOAD_APPROVED:-1}

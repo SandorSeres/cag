@@ -97,6 +97,39 @@ class BenchmarkTests(unittest.TestCase):
             self.assertFalse(summary["cache_preflight_ok"])
             self.assertEqual(summary["variants"]["base"]["requests"], 0)
 
+    def test_relations_comparison_exact_two_prefixes(self):
+        app = types.SimpleNamespace(BASE_SYSTEM="base", MAP_SYSTEM="hierarchy",
+            SYSTEM="hierarchy+relations", MODEL_CONTEXT=1000, MAX_TOKENS=50,
+            REASONING_EFFORT="low", MAP_STATUS={"tokens": 10},
+            RELATION_STATUS={"tokens": 20, "indexed_documents": 1, "documents": 1}, BASE_KNOWLEDGE_TOKENS=100,
+            MAP_KNOWLEDGE_TOKENS=110, KNOWLEDGE_TOKENS=130, LLM="http://mock",
+            route_question=lambda q: (q, None),
+            request_body=lambda q, **kwargs: {"messages": [
+                {"role": "system", "content": "hierarchy+relations"},
+                {"role": "user", "content": q}]},
+            answer_with_sources=lambda a: (a, []))
+        calls = []
+        def stream(client, url, body, session, threshold):
+            prefix = body["messages"][0]["content"]
+            self.assertEqual(prefix, "hierarchy" if session == "vizsla-cag-1" else "hierarchy+relations")
+            calls.append(session)
+            return {"speed_valid": True, "cache_hit": .999, "ttft_s": .1,
+                    "answer": "ok", "finish_reason": "stop"}
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp)
+            qfile = path / "q.json"
+            qfile.write_text('[{"id":"q","question":"test"}]')
+            args = ["benchmark", "--comparison", "relations", "--questions", str(qfile),
+                    "--output-dir", str(path / "pass"), "--repeats", "1"]
+            with patch.dict(sys.modules, {"app": app}), patch.object(sys, "argv", args), patch.object(benchmark, "stream_one", stream):
+                self.assertEqual(benchmark.main(), 0)
+            self.assertEqual(calls, ["vizsla-cag-1", "vizsla-cag-2"] * 4)
+            config = json.loads(next((path / "pass").glob("*/config.json")).read_text())
+            self.assertEqual(config["estimated_prefix_tokens"], {"map": 110, "relations": 130})
+            summary = json.loads(next((path / "pass").glob("*/summary.json")).read_text())
+            self.assertEqual(set(summary["variants"]), {"map", "relations"})
+            self.assertTrue(summary["all_llm_tests_valid"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -4,7 +4,7 @@ WORKDIR /app
 # The BPE file ships in the package, so startup works without network access.
 RUN apt-get update && apt-get install -y --no-install-recommends fonts-dejavu-core && rm -rf /var/lib/apt/lists/*
 RUN pip install --no-cache-dir fastapi uvicorn httpx tiktoken tzdata markdown beautifulsoup4 python-docx reportlab
-COPY app.py review.py output_export.py knowledge_map.py benchmark.py benchmark-questions.json .
+COPY app.py review.py output_export.py knowledge_map.py relation_map.py benchmark.py benchmark-questions.json benchmark-relations.json .
 COPY static/ ./static/
 # merge writes to the knowledge-all volume, so the process must not be root.
 # Compose sets the runtime user's UID (user:); 1004 here is only a fallback.

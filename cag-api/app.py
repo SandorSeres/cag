@@ -16,6 +16,7 @@ from urllib.parse import urlparse
 import tiktoken
 from review import Review, document_ids
 from knowledge_map import render as render_knowledge_map
+from relation_map import render as render_relation_map
 from output_export import render_markdown
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi import FastAPI, HTTPException
@@ -597,6 +598,24 @@ if core or tail:
     before, marker, after = SYSTEM.partition("\n\n=== TUDÁSANYAG ===\n")
     SYSTEM = before + core + marker + after + tail
     print(f"knowledge-map: {MAP_STATUS}", flush=True)
+# Preserve the exact hierarchy-only prefix for the benchmark.
+MAP_SYSTEM = SYSTEM
+MAP_KNOWLEDGE_TOKENS = est_tokens(MAP_SYSTEM) + CHATML_OVERHEAD_TOKENS
+RELATION_BUDGET = min(max(0, int(os.getenv("CAG_RELATION_MAX_TOKENS", "20000"))),
+                      max(512, BASE_KNOWLEDGE_TOKENS // 25))
+if CONTEXT_LIMIT:
+    RELATION_BUDGET = min(RELATION_BUDGET, max(
+        0, int(CONTEXT_LIMIT * 0.90) - MAP_KNOWLEDGE_TOKENS - 256))
+relation_dir = os.getenv("CAG_RELATION_DIR") if os.getenv("CAG_RELATION_MAP", "0") == "1" else None
+relation_tail, RELATION_STATUS = render_relation_map(
+    MAP_DOCUMENTS, Path(relation_dir) if relation_dir else None,
+    os.getenv("LLM_MODEL", "shared-local"), os.getenv("CAG_MAP_REVISION", "1"),
+    est_tokens, RELATION_BUDGET)
+RELATION_STATUS["enabled"] = bool(relation_dir)
+RELATION_STATUS["budget_tokens"] = RELATION_BUDGET
+if relation_dir:
+    print(f"relation-map: {RELATION_STATUS}", flush=True)
+SYSTEM = MAP_SYSTEM + relation_tail
 KNOWLEDGE_TOKENS = est_tokens(SYSTEM) + CHATML_OVERHEAD_TOKENS
 CONTEXT_OVERFLOW = (KNOWLEDGE_TOKENS - CONTEXT_LIMIT) if MODEL_CONTEXT else 0
 
@@ -648,6 +667,7 @@ def knowledge_payload():
             "estimated_tokens": KNOWLEDGE_TOKENS,
             "base_knowledge_tokens": BASE_KNOWLEDGE_TOKENS,
             "knowledge_map": MAP_STATUS,
+            "relation_map": RELATION_STATUS,
             "max_tokens": KNOWLEDGE_MAX_TOKENS,
             "configured_max_tokens": CONFIGURED_KNOWLEDGE_MAX_TOKENS or None,
             "warning_threshold": WARNING_THRESHOLD,

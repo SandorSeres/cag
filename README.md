@@ -608,3 +608,72 @@ git pull --ff-only origin master
 A `./start.sh` újraépíti és újraindítja a CAG stack konténereit, nem indítja
 újra a külön futó modellszervert. A helyi forrásokat és a review/knowledge-map
 volume-okat megtartja; változatlan tudásnál a térkép checkpointjai megmaradnak.
+
+## Kísérleti szemantikus kapcsolati térkép
+
+A `feature/semantic-relation-map` ág a hierarchikus tudásnavigációt offline
+entitás- és kapcsolatkinyeréssel egészíti ki. Nem GraphRAG és nem új
+inference service: a teljes eredeti tudásbázis a fix prefixben marad, a
+térkép a hierarchikus térkép után kerül a promptba. A cél a távoli
+szöveghelyek közötti összefüggések megtalálásának javítása.
+
+- A helyi LLM ugyanazokat a kb. 6000 tokenes, oldaljelöléseket megőrző blokkokat
+  dolgozza fel, mint a tudástérkép. Név- és kapcsolatjelölteket kérünk
+  szó szerinti forrásrészlettel, beleértve a névváltozatokat is.
+- Az idézetnek (a szóközök és Unicode NFC normalizálása után) ténylegesen
+  szerepelnie kell a blokkban, és tartalmaznia kell mindkét megnevezést.
+  A hibás sorokat elvetjük. Ez **lexikai ellenőrzés**, nem szemantikai bizonyítás.
+  A hivatkozás a valódi blokk oldaltartománya; nem kitalált oldalszám.
+- A visszatérő névalakokat dokumentumokon át is csoportosítjuk, az egymástól
+  távoli előfordulások prioritást kapnak. Az egyező név **nem bizonyított
+  azonosság**; nincs automatikus alias-összevonás, következtetett él vagy
+  tranzitív állítás. A térkép jelölt kapcsolatokat és navigációs pontokat ad.
+- A cache külön `/review/relation-map` könyvtárban marad. Tartalomlenyomat,
+  séma, modell és `CAG_MAP_REVISION` alapján újrahasználható, megszakítás
+  után a kész blokkokat nem generáljuk újra. Sikertelen blokk esetén
+  az érintett dokumentum új térképét nem publikáljuk; a többi használható,
+  a következő előkészítés a hiányzó részeket újrapróbálja.
+- A renderelt térkép determinisztikus és csak restartkor változik.
+  `CAG_RELATION_MAX_TOKENS` alapértelmezésben 20000, legfeljebb a bázis
+  becsült tokenméretének 4%-a (kis korpusznál 512 tokenig), és a kontextus
+  90%-os indítási határa alatti szabad hely is korlátozza. A tokenizálás
+  becslés; a térkép nem szoríthatja ki az eredeti forrásokat.
+- A `/knowledge` válasz `relation_map` mezője mutatja a lefedett dokumentumokat,
+  blokkokat, visszatérő neveket, jelölt és ténylegesen beillesztett kapcsolatokat,
+  elvetett sorokat, tokenméretet és keretet. A térkép nem új D/M forrás,
+  nem módosítja a jóváhagyott ismeretek elsőbbségét.
+
+### Telepítés és mérés
+
+```bash
+cd /Data/containers/cag
+git fetch origin
+git switch feature/semantic-relation-map
+git pull --ff-only origin feature/semantic-relation-map
+./start.sh
+curl -s localhost:8091/knowledge | python3 -m json.tool
+./benchmark.sh --comparison relations --repeats 1
+```
+
+Első induláskor minden új blokkhoz további helyi modellhívás szükséges;
+ez hosszabb előkészítés lehet. Kövesd a `docker compose logs -f knowledge-prep`
+naplót. Az új térkép ezen az ágon Compose-ban alapból be van kapcsolva.
+Kikapcsolás: `CAG_RELATION_MAP=0 ./start.sh`. A checkpointokat ez nem törli.
+
+A `--comparison relations` mód két prefixet (hierarchikus térkép vs.
+hierarchikus + kapcsolati térkép) és két logikai KV-munkamenetet használ,
+nem három slotot. Minden mérés előtt mindkét prefix melegítése és váltott
+cache-próbák futnak; a fizikai slotot a szervernapló mutatja, nem garantáljuk.
+A kapcsolati teszt nem indul el, ha hiányos a dokumentumszintű lefedettség.
+A régi `./benchmark.sh` továbbra is az eredeti vs. hierarchikus prefixet
+méri; a kapcsolati réteget egyik oldalhoz sem adja hozzá. Az új kérdések
+(`benchmark-relations.json`) távoli szöveghelyek, névváltozatok,
+időrendi összefüggések, művek közötti különbségek és hamis előfeltevések
+tesztjei. Ha a jelenlegi 3 művel mérsz, a korábbi kérdéseket is használhatod:
+`./benchmark.sh --comparison relations --questions /app/benchmark-questions.json --repeats 3`.
+
+A válaszpontossághoz kézi forrásellenőrzés szükséges: külön pontozd az
+entitásazonosságot, a távoli bizonyítékok lefedettségét, a kapcsolat
+helyességét és a hamis kapcsolatok elutasítását. A cache-mutatók nem
+pontossági mutatók. A 20k-s keret és a minőségi javulás kísérleti
+hipotézis, nem Sparkon mért eredmény.

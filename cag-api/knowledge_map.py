@@ -314,10 +314,19 @@ def main():
     cache = Path(os.environ["CAG_MAP_DIR"])
     enc = tiktoken.get_encoding("o200k_base")
     count = lambda text: len(enc.encode_ordinary(text))
-    with httpx.Client(timeout=300) as client:
+    with httpx.Client(timeout=300, trust_env=False) as client:
         stats = build(roots, cache, model, revision, count, lambda text: model_entry(
             client, os.environ["LLM_URL"], model, text, os.getenv("CAG_REASONING_EFFORT", "")))
-    print("knowledge-map:", json.dumps(stats), flush=True)
+        print("knowledge-map:", json.dumps(stats), flush=True)
+        if os.getenv("CAG_RELATION_MAP", "0") == "1":
+            import relation_map
+            relation_cache = Path(os.environ["CAG_RELATION_DIR"])
+            relation_stats = relation_map.build(
+                roots, relation_cache, model, revision, count,
+                lambda text: relation_map.model_entry(
+                    client, os.environ["LLM_URL"], model, text,
+                    os.getenv("CAG_REASONING_EFFORT", "")))
+            print("relation-map:", json.dumps(relation_stats), flush=True)
 
 
 if __name__ == "__main__":

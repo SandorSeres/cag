@@ -341,3 +341,21 @@ and why, link issues, and include the exact `curl` invocation plus response for 
 
 - The 2026-12-28 three-repeat DGX Spark benchmark (66 valid LLM requests) measured 99.94%+ cache hits for both prefixes and 31.03/30.95 s median total time (base/map). The map is integrated as an optional navigation feature, not a correctness guarantee. Keep benchmark raw output local; see README for measured values and limitations.
 - Keep multi-step processing and validation orchestration outside CAG; the planned AI-Dashboard CAG skill consumes this gateway. Do not add a per-question harness or mutate the fixed prefix without explicit design approval.
+
+## Experimental semantic relation map
+
+- `cag-api/relation_map.py` extracts literal-evidence-anchored name mentions
+  and relation candidates during knowledge preparation, not per request.
+  Store checkpoints separately in `/review/relation-map`, bind them to
+  source digests and model/revision/schema, and reject stale/partial documents.
+  Validate verbatim excerpts and both names; use actual block page ranges.
+  Literal presence does not prove semantic correctness or identity. Equal
+  name strings are only navigation hints; never auto-merge unrelated entities
+  or promote generated edges to authoritative D/M sources.
+- Preserve `BASE_SYSTEM`, `MAP_SYSTEM` and the final `SYSTEM` as fixed
+  byte-identical prefixes. The relation layer is optional
+  (`CAG_RELATION_MAP=0`) and bounded by `CAG_RELATION_MAX_TOKENS` (20000),
+  corpus fraction and remaining context headroom.
+- `./benchmark.sh --comparison relations` compares exactly two variants
+  using two preflight-verified logical sessions; existing default hierarchy
+  A/B excludes relations on both sides. Human source scoring remains required.

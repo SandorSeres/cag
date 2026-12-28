@@ -1,0 +1,47 @@
+[
+  {
+    "id": "identity",
+    "question": "Ki Dirmák Éva a Fekete gyémántokban? Evila és Evelina ugyanaz a személy? Kapcsold össze a bányászleány, az énekesnő és a regényvégi szereplő történetét legalább három távoli eredeti szöveghely alapján.",
+    "expected": "Az azonosságot az eredeti szöveg alapján kell igazolni; külön korai, középső és késői hivatkozás. Ne keverjen össze más szereplőket."
+  },
+  {
+    "id": "ending",
+    "question": "A Fekete gyémántokban hogyan kapcsolódik a Szajna-parton talált ruha története a regény záró eseményeihez? Mi bizonyított, és mit hittek tévesen a szereplők?",
+    "expected": "A látszólagos és tényleges sors megkülönböztetése, mindkét távoli jelenet pontos hivatkozásával."
+  },
+  {
+    "id": "ivan",
+    "question": "Hogyan változik Berend Iván és Evila kapcsolata az első bányabeli találkozástól a regény végéig? Adj legalább három időrendbe tett fordulópontot és forrást.",
+    "expected": "A kezdet, köztes fordulatok és lezárás szöveghűen; a találgatásokat ne állítsa tényként."
+  },
+  {
+    "id": "felix",
+    "question": "Hogyan változik Kaulman Félix és Evila kapcsolata a korai találkozástól a párizsi elszakadásig? Melyik szöveghelyek mutatják ezt?",
+    "expected": "Legalább három ténylegesen releváns, egymástól távoli forrás, a névváltozatok helyes kezelése."
+  },
+  {
+    "id": "kaftan",
+    "question": "A beszélő köntösben hogyan változik a kaftány jelentősége a szultáni ajándékozástól a későbbi eseményekig? Ki viseli ténylegesen, és milyen következményei vannak ennek?",
+    "expected": "Külön ellenőrizd az ajándékot, a tényleges viselőt és a következményeket; a szereplők ne keveredjenek."
+  },
+  {
+    "id": "governance",
+    "question": "A beszélő köntösben milyen összefüggés van a főbíró kiválasztása és a város későbbi diplomáciai döntései között? Különítsd el az explicit ok-okozatot a következtetéstől.",
+    "expected": "Legalább két távoli eredeti jelenet, megtévesztő okozatiság nélkül."
+  },
+  {
+    "id": "cross_book",
+    "question": "Hasonlítsd össze, hogyan gyakorolnak gazdasági vagy társadalmi hatalmat a szereplők a Fekete gyémántokban és A beszélő köntösben. Mindkét műből két különböző szöveghelyet használj.",
+    "expected": "Négy releváns forrás, a két mű szereplőinek elkülönítése."
+  },
+  {
+    "id": "false_identity",
+    "question": "A Fekete gyémántok Berend Ivánja és A beszélő köntös Lestyák Mihálya ugyanaz a személy? Van ennek bármilyen bizonyítéka a két műben?",
+    "expected": "A hamis azonosság elutasítása, a két mű és a szereplők külön kezelése."
+  },
+  {
+    "id": "negative",
+    "question": "Melyik fejezetben találkozik Dirmák Éva A beszélő köntös szereplőivel? Ha ilyen nincs a művekben, mondd ki.",
+    "expected": "Ne találjon ki kapcsolatot, jelenetet vagy forrást."
+  }
+]

@@ -76,20 +76,20 @@ def stream_one(client, url, body, session, threshold):
     return result
 
 
-def alternating_order(index):
-    return ("base", "map") if index % 2 == 0 else ("map", "base")
+def alternating_order(index, variants=("base", "map")):
+    return variants if index % 2 == 0 else variants[::-1]
 
 
-def pairs(questions, repeats):
+def pairs(questions, repeats, variants=("base", "map")):
     for repeat in range(1, repeats + 1):
         for index, question in enumerate(questions):
-            for variant in alternating_order(index + repeat - 1):
+            for variant in alternating_order(index + repeat - 1, variants):
                 yield repeat, question, variant
 
 
-def summarize(rows):
+def summarize(rows, variants=("base", "map")):
     summary = {}
-    for variant in SESSIONS:
+    for variant in variants:
         selected = [r for r in rows if r["phase"] == "test" and r["variant"] == variant]
         valid = [r for r in selected if r.get("speed_valid")]
         stats = {"requests": len(selected), "valid_speed": len(valid),
@@ -106,8 +106,9 @@ def summarize(rows):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--questions", type=Path,
-                        default=Path(__file__).with_name("benchmark-questions.json"))
+    parser.add_argument("--comparison", choices=("hierarchy", "relations"), default="hierarchy",
+                        help="hierarchy: base vs map; relations: map vs map+relations (two slots).")
+    parser.add_argument("--questions", type=Path)
     parser.add_argument("--output-dir", type=Path, default=Path("benchmark-results"))
     parser.add_argument("--repeats", type=int, default=3)
     parser.add_argument("--min-cache-hit", type=float, default=0.98)
@@ -116,7 +117,9 @@ def main():
     args = parser.parse_args()
     if args.repeats < 1 or not 0 < args.min_cache_hit <= 1:
         parser.error("repeats must be positive and min-cache-hit must be in (0, 1]")
-    questions = json.loads(args.questions.read_text(encoding="utf-8"))
+    question_file = args.questions or Path(__file__).with_name(
+        "benchmark-relations.json" if args.comparison == "relations" else "benchmark-questions.json")
+    questions = json.loads(question_file.read_text(encoding="utf-8"))
     if (not isinstance(questions, list) or not questions
             or any(not isinstance(q, dict) or not q.get("id") or not q.get("question")
                    for q in questions)
@@ -125,17 +128,33 @@ def main():
 
     import app as cag
 
-    prefixes = {"base": cag.BASE_SYSTEM, "map": cag.SYSTEM}
-    if prefixes["base"] == prefixes["map"]:
-        parser.error("No active navigation map. Run ./start.sh to prepare it first.")
+    map_system = getattr(cag, "MAP_SYSTEM", cag.SYSTEM)
+    map_tokens = getattr(cag, "MAP_KNOWLEDGE_TOKENS", cag.KNOWLEDGE_TOKENS)
+    if args.comparison == "relations":
+        prefixes = {"map": map_system, "relations": cag.SYSTEM}
+        estimated = {"map": map_tokens, "relations": cag.KNOWLEDGE_TOKENS}
+        if map_system == cag.BASE_SYSTEM or prefixes["map"] == prefixes["relations"]:
+            parser.error("Both maps must be active. Run ./start.sh with CAG_RELATION_MAP=1.")
+        coverage = cag.RELATION_STATUS
+        if coverage["indexed_documents"] != coverage["documents"]:
+            parser.error("Incomplete relation map coverage. Check knowledge-prep logs and retry ./start.sh.")
+        sessions = {"map": "vizsla-cag-1", "relations": "vizsla-cag-2"}
+    else:
+        prefixes = {"base": cag.BASE_SYSTEM, "map": map_system}
+        estimated = {"base": cag.BASE_KNOWLEDGE_TOKENS, "map": map_tokens}
+        if prefixes["base"] == prefixes["map"]:
+            parser.error("No active navigation map. Run ./start.sh to prepare it first.")
+        sessions = SESSIONS
+    variants = tuple(prefixes)
     hashes = {k: hashlib.sha256(v.encode()).hexdigest() for k, v in prefixes.items()}
     run = args.output_dir / datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ")
     run.mkdir(parents=True)
     metadata = {"model": os.getenv("LLM_MODEL", "shared-local"),
                 "context": cag.MODEL_CONTEXT, "answer_budget": cag.MAX_TOKENS,
                 "reasoning_effort": cag.REASONING_EFFORT, "temperature": 0.2,
-                "prefix_sha256": hashes, "sessions": SESSIONS,
-                "estimated_prefix_tokens": {"base": cag.BASE_KNOWLEDGE_TOKENS, "map": cag.KNOWLEDGE_TOKENS},
+                "prefix_sha256": hashes, "sessions": sessions, "comparison": args.comparison,
+                "questions_file": question_file.name, "estimated_prefix_tokens": estimated,
+                "relation_status": getattr(cag, "RELATION_STATUS", {}),
                 "map_status": cag.MAP_STATUS, "min_cache_hit": args.min_cache_hit,
                 "repeats": args.repeats,
                 "note": "Logical session IDs only; physical backend slot not asserted. Scores require human source review."}
@@ -151,7 +170,7 @@ def main():
         writer.writeheader()
 
         def run_one(phase, variant, question, repeat=0):
-            row = {"phase": phase, "variant": variant, "session_id": SESSIONS[variant],
+            row = {"phase": phase, "variant": variant, "session_id": sessions[variant],
                    "prefix_sha256": hashes[variant], "question_id": question["id"],
                    "question": question["question"], "expected": question.get("expected", ""),
                    "repeat": repeat, "manual_score": "", "route": "llm", "speed_valid": False,
@@ -167,7 +186,7 @@ def main():
                                             stream=True)
                     body["messages"][0]["content"] = prefixes[variant]
                     row.update(stream_one(client, f"{cag.LLM}/chat/completions",
-                                          body, SESSIONS[variant], args.min_cache_hit))
+                                          body, sessions[variant], args.min_cache_hit))
                     if phase == "test":
                         row["answer"], row["sources"] = cag.answer_with_sources(row["answer"])
                     else:
@@ -192,14 +211,14 @@ def main():
             return row
 
         # Warm both, then alternate distinct suffixes to detect eviction.
-        for variant in SESSIONS:
+        for variant in variants:
             row = run_one("warm", variant, {"id": "warm", "question": "Bemelegítés. Válaszolj egy szóval."})
             if row.get("error"):
                 status = 2
                 break
         if status == 0:
             checks = []
-            for i, variant in enumerate(("base", "map", "base", "map"), 1):
+            for i, variant in enumerate(variants * 2, 1):
                 checks.append(run_one("probe", variant, {"id": f"probe-{i}",
                                   "question": f"Cache-próba {i}. Válaszolj egy szóval."}))
             preflight_ok = all(r["speed_valid"] for r in checks)
@@ -208,13 +227,13 @@ def main():
                 if not args.continue_on_cache_miss:
                     status = 2
         if status == 0:
-            for repeat, question, variant in pairs(questions, args.repeats):
+            for repeat, question, variant in pairs(questions, args.repeats, variants):
                 row = run_one("test", variant, question, repeat)
                 if row["route"] == "llm" and not row["speed_valid"] and not args.continue_on_cache_miss:
                     print("Cache/stream validation failed; stopping. Partial results retained.", flush=True)
                     status = 2
                     break
-    summary = {"complete": status == 0, "cache_preflight_ok": preflight_ok, "variants": summarize(rows)}
+    summary = {"complete": status == 0, "cache_preflight_ok": preflight_ok, "variants": summarize(rows, variants)}
     # Avoid publishing a misleading overall speed comparison if some runs were invalid.
     summary["all_llm_tests_valid"] = status == 0 and preflight_ok and any(r["phase"] == "test" and r["route"] == "llm" for r in rows) and all(
         r["speed_valid"] for r in rows if r["phase"] == "test" and r["route"] == "llm")
