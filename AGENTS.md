@@ -328,3 +328,9 @@ should state what changed
 and why, link issues, and include the exact `curl` invocation plus response for any change to
 `/ask` or the prompt.
 
+
+
+## A/B benchmark
+
+- `./benchmark.sh` pauses and restores the gateway and uses the existing local model. Keep the two fixed logical sessions and verify server-reported cached prompt tokens after both warmups; never assume a physical slot number or report invalid cache measurements as valid.
+- `BASE_SYSTEM` is the pre-map prefix; both variants use identical request parameters and the same intent suffix. Do not send corpus or answers outside the local engine. `benchmark-results/` is ignored. Use `python -m unittest discover -s cag-api/tests -p test_benchmark.py` for mocked streaming tests.

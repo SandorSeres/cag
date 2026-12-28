@@ -500,3 +500,45 @@ A generált térkép nem oldja meg önmagában a szarkazmusfelismerést vagy
 a hosszú kontextus pozíciófüggő hibáit. Ezeket a meglévő kérdéssorral
 és független referencia-találatokkal kell mérni. A Harness nem része ennek a branchnek.
 
+
+
+## Helyi CAG A/B benchmark (térkép nélkül / térképpel)
+
+A feature ág egy folyamatban, ugyanabból a betöltött tudásból készíti el az eredeti (master-szerű) és a
+térképes prefixet. Mindkettőn azonos intent útmutatót, modellt, kérdéseket, válaszkeretet és temperature-t
+használ; nincs beszélgetési előzmény. A baseline nem külön Git-checkout. Normál UI-hoz a
+`CAG_KNOWLEDGE_MAP=0 ./start.sh` kikapcsolja a térkép hozzáadását (az offline előkészítés ettől még lefut).
+
+**Feltételek:** a shared-local Basalt kiszolgáló támogassa a két egyidejű, különálló cache-munkamenetet
+(legalább két slot; elegendő KV memória). A benchmark nem indít vagy konfigurál LLM-et.
+Ne használj más klienssel párhuzamosan ugyanezt a modellt a mérés alatt.
+
+```bash
+./start.sh
+./benchmark.sh --repeats 1   # 12 kérdés × 2, gyorsabb próba
+./benchmark.sh               # 12 kérdés × 2 × 3, teljes mérés
+```
+
+A script átmenetileg leállítja a cag-api szolgáltatást, a modell futva marad; a gateway-t kilépéskor
+visszaindítja. A normál gateway konfigurációja nem változik. A bench ugyanazt a két logikai Basalt
+session-t használja fixen: base = vizsla-cag-1, map = vizsla-cag-2,
+`x-session-conversations: 1`. A fizikai slot-számot az API nem igazolja; a két prefix egyidejű
+újrahasználhatóságát két bemelegítő és négy váltott próbakéréssel ellenőrzi. Az alapértelmezett
+elfogadási küszöb 98% szerver által jelentett cached/prompt token; hiányzó telemetria, hibás stream vagy
+cache miss esetén a mérés leáll, a részeredmény megmarad. Egyedi küszöb: `--min-cache-hit 0.99`.
+A `--continue-on-cache-miss` a tartalmi összevetéshez tovább fut, de az érvénytelen időméréseket
+kizárja a statisztikából. A modell valós fizikai slot-kiosztását a Basalt naplóival ellenőrizheted.
+
+A tesztsorrend AB/BA váltakozik. A helyi katalógusválaszok nem LLM-hívások, ezért külön jelöltek.
+A TTFT az első generált reasoning vagy válasz-delta ideje, az első válaszszöveg ideje külön mező;
+a teljes idő a stream lezárásáig tart. A bemelegítés és a próbák nem kerülnek az időstatisztikába.
+
+Az eredmény a helyi, Gitből kizárt `benchmark-results/<UTC-futásazonosító>/` mappában van:
+`config.json` (prefix-hash, session, paraméterek), `results.jsonl`, `results.csv`
+(minden mérés, válasz, forrás, ellenőrzési szempont és üres manual_score), `summary.json` (mediánok,
+érvényes mérések és csonka válaszok száma). A tartalmi igazságot nem pontozzuk automatikusan:
+forrásellenőrzéssel adj 0 (hibás), 1 (részleges) vagy 2 (helyes) pontot válaszonként,
+külön figyelve a hallucinációkra. A beépített kérdéssor a háromkönyves tesztből indul ki.
+Más doménhez saját JSON-lista (id, question, expected) használható:
+`./benchmark.sh --questions /merge/sajat-kerdesek.json --repeats 1`.
+A kérdéslista ne tartalmazzon bizalmas adatot, ha Gitben követed.

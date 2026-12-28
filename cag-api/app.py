@@ -580,13 +580,14 @@ if not MODEL_CONTEXT:
         MODEL_CONTEXT = 0
 CONTEXT_LIMIT = max(0, MODEL_CONTEXT - MAX_TOKENS) if MODEL_CONTEXT else 0
 # Navigation must never displace original sources or approved knowledge.
-BASE_KNOWLEDGE_TOKENS = est_tokens(SYSTEM) + CHATML_OVERHEAD_TOKENS
+BASE_SYSTEM = SYSTEM
+BASE_KNOWLEDGE_TOKENS = est_tokens(BASE_SYSTEM) + CHATML_OVERHEAD_TOKENS
 MAP_BUDGET = min(max(0, int(os.getenv("CAG_MAP_MAX_TOKENS", "20000"))),
                  max(512, BASE_KNOWLEDGE_TOKENS // 20))
 if CONTEXT_LIMIT:
     MAP_BUDGET = min(MAP_BUDGET, max(0, int(CONTEXT_LIMIT * 0.90)
                                      - BASE_KNOWLEDGE_TOKENS - 256))
-map_dir = os.getenv("CAG_MAP_DIR")
+map_dir = os.getenv("CAG_MAP_DIR") if os.getenv("CAG_KNOWLEDGE_MAP", "1") != "0" else None
 core, tail, MAP_STATUS = render_knowledge_map(
     MAP_DOCUMENTS, Path(map_dir) if map_dir else None,
     os.getenv("LLM_MODEL", "shared-local"), os.getenv("CAG_MAP_REVISION", "1"),

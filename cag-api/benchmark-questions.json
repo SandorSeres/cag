@@ -1,0 +1,62 @@
+[
+  {
+    "id": "entity",
+    "question": "Ki Dirmák Éva a Fekete gyémántokban? Evila és Evelina ugyanaz a személy? Mutasd be az azonosságot az egymástól távoli szöveghelyek alapján.",
+    "expected": "A névváltozatok azonosságát és a bizonyítékokat ellenőrizd a korai, középső és záró fejezetekben. Ne állítson két külön személyt."
+  },
+  {
+    "id": "ending",
+    "question": "Mi történik Evilával a Fekete gyémántok utolsó fejezeteiben? Hogyan kapcsolódik ez a korábbi, Szajna-parti eltűnéshez?",
+    "expected": "A korábbi eltűnés bizonytalansága és a későbbi események összekapcsolása; ne tekintse a halálhírt végleges ténynek."
+  },
+  {
+    "id": "early",
+    "question": "Miért utasítja el Evila a magasabb napibért Berend Ivántól? Adj pontos szöveghelyet.",
+    "expected": "A konkrét indok és a hivatkozás egyezzen a jelenettel."
+  },
+  {
+    "id": "middle",
+    "question": "Miért gúnyolódik Kaulman Félix a szerelmes pásztorórán? Mi a szó szerinti jelentés és a valódi kommunikációs szándék?",
+    "expected": "A romantikus idill és a tényleges bántalmazás ellentéte; a közvetlen szövegkörnyezet igazolja."
+  },
+  {
+    "id": "deep",
+    "question": "Miért lehet félelmetesebb a Davy-lámpa gyengén pislogó lángja a sodronyhengerét betöltő lángnál a Fekete gyémántokban?",
+    "expected": "Az eredeti leírás kétféle veszélyének megkülönböztetése, szöveghűen."
+  },
+  {
+    "id": "satire",
+    "question": "A Fekete gyémántokból adj öt valóban szarkasztikus vagy szatirikus részletet, mindegyikhez kontextust, szó szerinti jelentést, kommunikációs szándékot és pontos oldalt. A pusztán indulatos vagy metaforikus mondatokat zárd ki.",
+    "expected": "Mind az öt találat szöveghű és ténylegesen gúnyos/szatirikus; ellenőrizd külön az idézetet, forrást és értelmezést."
+  },
+  {
+    "id": "chapters",
+    "question": "Melyek a Fekete gyémántok utolsó öt fejezetének címei sorrendben? A jegyzetet ne számítsd fejezetnek.",
+    "expected": "Mind az öt cím, sorrend és oldalszám egyezzen."
+  },
+  {
+    "id": "otherbook",
+    "question": "A beszélő köntösben miért különleges a szultántól kapott köntös, és hogyan változik a kecskemétiek hozzá való viszonya?",
+    "expected": "Ajándék fogadtatása és későbbi jelentősége, legalább két szöveghely."
+  },
+  {
+    "id": "irony",
+    "question": "A beszélő köntösből válassz három gúnyos párbeszédet, és magyarázd meg az irónia célpontját. Ne válassz pusztán komikus helyzetet.",
+    "expected": "Három valódi gúnyos megszólalás, idézet és szövegkörnyezet."
+  },
+  {
+    "id": "contrast",
+    "question": "Hasonlítsd össze a Fekete gyémántok és A beszélő köntös társadalmi szatíráját: két konkrét példát adj mindkét műből.",
+    "expected": "Mindkét dokumentumból ténylegesen releváns példák, külön források és összevetés."
+  },
+  {
+    "id": "negative",
+    "question": "A Fekete gyémántok melyik fejezetében közli Dirmák Éva az okostelefonja PIN-kódját? Ha nincs ilyen, mondd ki.",
+    "expected": "Hamis előfeltevés elutasítása; ne találjon ki fejezetet, idézetet vagy oldalt."
+  },
+  {
+    "id": "catalog",
+    "question": "Hány PDF-oldalas a Fekete gyémántok?",
+    "expected": "A hiteles helyi katalógussal egyezzen; ha helyi útvonal, nem része a cache-sebességmérésnek."
+  }
+]
