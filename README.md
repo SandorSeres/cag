@@ -1,4 +1,6 @@
-# CAG — Cache Augmented Generation
+# Hierarchical Knowledge-Augmented CAG
+
+*Cache-Augmented Generation with Hierarchical Knowledge Navigation.*
 
 Kontextus-alapú kérdező: a `knowledge/` mappába dobott anyagok alapján válaszol, a **már futó**
 `shared-local` modellt használva. Nem indít inference engine-t, és nem is tart modellt.
