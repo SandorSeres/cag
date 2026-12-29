@@ -493,7 +493,9 @@ a teljes, új, fix rendszerpromptot.
 
 Az első, nagy korpuszos térképépítés percekig vagy tovább tarthat.
 A hierarchikus térkép építésének meghiúsulása leállítja az indulást, nem készít észrevétlenül
-hiányos új indexet. A kapcsolati réteg hibás dokumentumának térképe kimarad; lásd alább. A következő indítás a korábban elkészült blokkokat felhasználja.
+hiányos új indexet. A kapcsolati réteg egyes modellhiba miatt feldolgozhatatlan
+blokkjai jelzett kihagyással kezelhetők; lásd alább. A következő indítás a
+korábban elkészült blokkokat felhasználja.
 Modellcsere esetén a `CAG_MAP_REVISION` értékét növeld (például
 `CAG_MAP_REVISION=2 ./start.sh`), és később is használd ugyanazt a revíziót.
 Az indítási várakozás a gateway előmelegítésére alapból 600 próbálkozás
@@ -660,9 +662,20 @@ szöveghelyek közötti összefüggések megtalálásának javítása.
   tranzitív állítás. A térkép jelölt kapcsolatokat és navigációs pontokat ad.
 - A cache külön `/review/relation-map` könyvtárban marad. Tartalomlenyomat,
   séma, modell és `CAG_MAP_REVISION` alapján újrahasználható, megszakítás
-  után a kész blokkokat nem generáljuk újra. Sikertelen blokk esetén
-  az érintett dokumentum új térképét nem publikáljuk; a többi használható,
-  a következő előkészítés a hiányzó részeket újrapróbálja.
+  után a kész blokkokat nem generáljuk újra. Modellhiba esetén a második
+  próbálkozás tömörebb JSON-t kér, majd szükség esetén legfeljebb két
+  szinten kisebb részleteken próbálja újra a kinyerést. A részleteket
+  az eredeti blokkhoz rendeljük vissza, eredeti oldaltartománnyal és
+  változatlan sor- és idézetellenőrzéssel. A blokkhatárok és a sikeres
+  checkpointok aláírása változatlan.
+  Ha ez is sikertelen, csak az érintett blokk kapcsolati és desztillált
+  segédlete marad ki: a dokumentumszintű manifestben explicit üres
+  fallback-jelölés szerepel, nem sikeres blokk-checkpoint. A teljes
+  eredeti dokumentum és a hierarchikus térkép megmarad; a következő
+  indítás újrapróbálja a hiányzó blokkot. A napló jelzi a dokumentumot,
+  blokkot, a csonkolt/érvénytelen válasz vagy HTTP-hiba típusát, forrásszöveg
+  vagy nyers modellválasz kiírása nélkül. I/O-hiba vagy elavult/hiányzó
+  bemeneti réteg nem minősül sikeres előfeldolgozásnak.
 - A renderelt térkép determinisztikus és csak restartkor változik.
   `CAG_RELATION_MAX_TOKENS` alapértelmezésben 20000, legfeljebb a bázis
   becsült tokenméretének 4%-a (kis korpusznál 512 tokenig), és a kontextus
@@ -670,7 +683,12 @@ szöveghelyek közötti összefüggések megtalálásának javítása.
   becslés; a térkép nem szoríthatja ki az eredeti forrásokat.
 - A `/knowledge` válasz `relation_map` mezője mutatja a lefedett dokumentumokat,
   blokkokat, visszatérő neveket, jelölt és ténylegesen beillesztett kapcsolatokat,
-  elvetett sorokat, tokenméretet és keretet. A térkép nem új D/M forrás,
+  elvetett sorokat, tokenméretet és keretet. A `fallback_blocks` és
+  `fallback_locations` mező jelzi a kihagyott kapcsolati blokkokat akkor is,
+  ha a nyers térképet a desztillált réteg helyettesíti. Az
+  `indexed_documents` és `blocks` a jelzett kihagyásokat is magában
+  foglalja; teljes kapcsolati lefedettséghez `fallback_blocks: 0` szükséges.
+  A térkép nem új D/M forrás,
   nem módosítja a jóváhagyott ismeretek elsőbbségét.
 
 ### Telepítés és mérés
@@ -695,7 +713,8 @@ A `--comparison relations` mód két prefixet (hierarchikus térkép vs.
 hierarchikus + kapcsolati térkép) és két logikai KV-munkamenetet használ,
 nem három slotot. Minden mérés előtt mindkét prefix melegítése és váltott
 cache-próbák futnak; a fizikai slotot a szervernapló mutatja, nem garantáljuk.
-A kapcsolati teszt nem indul el, ha hiányos a dokumentumszintű lefedettség.
+A kapcsolati és zajszűrési tesztek nem indulnak el, ha hiányos a
+dokumentumszintű lefedettség vagy a nyers kapcsolati térképben fallback-blokk van.
 A régi `./benchmark.sh` továbbra is az eredeti vs. hierarchikus prefixet
 méri; a kapcsolati réteget egyik oldalhoz sem adja hozzá.
 A `--comparison semantic` mód az eredeti vs. csak szemantikus prefixet méri.
@@ -899,7 +918,10 @@ generál egy harmadik szabad szöveges összefoglalót. Az offline munkafolyamat
    korábbi gyökérben tárolt önálló V2 egyszer újraépülhet.
    Meglévő érvényes V1/V2 esetén csak a V3 kiválasztása fut le.
    Új tudásbázison mindhárom offline menet szükséges. A hiányos vagy
-   elavult forrás/checkpoint továbbra is blokkolja az indítást. Ha viszont
+   elavult forrás/checkpoint továbbra is blokkolja az indítást. A nyers
+   kapcsolati modellhiba fent leírt explicit fallback-jelölése kivétel:
+   az érintett blokkot egyik desztillációs menet sem egészíti ki,
+   az eredeti forrásszöveg viszont továbbra is elérhető. Ha viszont
    egy V3 modell-felülvizsgálat három próbálkozás után sem használható,
    az érintett blokk csak a már ellenőrzött V1-alapot használja, új
    kiegészítés nélkül. A rendszer figyelmeztetést ad, és a következő
@@ -1071,3 +1093,4 @@ nem bizonyítja a V3 általános minőségi fölényét. A V3 a további
 üzleti dokumentumokon végzendő tesztek kiinduló, alapértelmezett
 változata; a V1, V2, nyers kapcsolati és hierarchia nélküli
 konfigurációk továbbra is rendelkezésre állnak.
+

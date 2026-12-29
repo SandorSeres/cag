@@ -243,7 +243,7 @@ def build(roots, raw_cache, cache, model, revision, count, extract, log=print, *
                 stats["reused_blocks"] += 1
             except (ValueError, TypeError, KeyError):
                 try:
-                    if context is None and not candidate["mentions"] and not candidate["relations"]:
+                    if candidate.get("fallback") or (context is None and not candidate["mentions"] and not candidate["relations"]):
                         entry = {"mentions": [], "facts": [], "invalid": 0}
                         stats["empty_blocks"] += 1
                     else:

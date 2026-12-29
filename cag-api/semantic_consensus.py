@@ -206,6 +206,11 @@ def build(roots, raw_cache, cache, model, revision, count, extract, log=print, *
             continue
         rows = []
         for n, ((piece, _), a, b, context) in enumerate(zip(pieces, first, second, contexts), 1):
+            if candidates[n - 1].get("fallback"):
+                # The raw extraction failed. Preserve block alignment without generating
+                # new hints or caching this as a successful review.
+                rows.append({"keep_v2": [], "evidence": [], "invalid": 0})
+                continue
             checkpoint = target / "blocks" / (v2.fingerprint([sig, km.digest(piece), a, b, context]) + ".json")
             try:
                 # The older schemas' manifest loaders check structure, not the original text.

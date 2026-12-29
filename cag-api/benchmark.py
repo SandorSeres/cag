@@ -146,6 +146,8 @@ def main():
 
     map_system = getattr(cag, "MAP_SYSTEM", cag.SYSTEM)
     map_tokens = getattr(cag, "MAP_KNOWLEDGE_TOKENS", cag.KNOWLEDGE_TOKENS)
+    if args.comparison != "hierarchy" and cag.RELATION_STATUS.get("fallback_blocks", 0):
+        parser.error("Incomplete relation blocks (fallback). Retry ./start.sh before benchmarking.")
     if args.comparison == "denoise":
         prefixes = {"raw": cag.RAW_RELATION_SYSTEM, "denoise": cag.SYSTEM}
         estimated = {"raw": cag.RAW_RELATION_KNOWLEDGE_TOKENS, "denoise": cag.KNOWLEDGE_TOKENS}

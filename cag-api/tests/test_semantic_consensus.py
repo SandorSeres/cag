@@ -93,6 +93,43 @@ def test_failed_no_manifest(tmp_path):
     assert not km.document_file(v3.v3_root(cache, maps), "a.txt").exists()
 
 
+def test_raw_fallback_all_layers_recover(tmp_path):
+    root, raw_dir, cache, maps = [tmp_path / d for d in ("source", "raw", "denoise", "map")]
+    root.mkdir()
+    (root / "a.txt").write_text(SOURCE, encoding="utf-8")
+    km.build([root], maps, "local", "1", len,
+             lambda _: {"topics": ["Anna"], "summary": "Anna ismerőse."})
+
+    def fail(*args):
+        raise RuntimeError("model failed")
+
+    def unexpected(*args):
+        pytest.fail("Skipped raw block must not call any semantic review")
+
+    assert raw.build([root], raw_dir, "local", "1", len, fail)["fallback_blocks"] == 1
+    args = ([root], raw_dir, cache, "local", "1", len)
+    assert v1.build(*args, unexpected)["failed_documents"] == 0
+    assert v2.build([root], raw_dir, v3.v2_root(cache, maps), "local", "1", len,
+                    unexpected, hierarchy_cache=maps)["failed_documents"] == 0
+    assert v3.build(*args, unexpected, hierarchy_cache=maps)["failed_documents"] == 0
+    docs = [("D001", "a.txt", km.digest(SOURCE))]
+    assert raw.render(docs, raw_dir, "local", "1", len, 100000)[1]["fallback_blocks"] == 1
+    tail, stats = v3.render(docs, raw_dir, cache, "local", "1", len, 100000, hierarchy_cache=maps)
+    assert stats["indexed_documents"] == 1 and stats["facts"] == 0
+    assert BASE not in tail
+
+    assert raw.build([root], raw_dir, "local", "1", len, lambda _: RAW)["fallback_blocks"] == 0
+    assert v1.build(*args, lambda piece, candidates: v1.validate(V1, candidates, piece))["generated_blocks"] == 1
+    assert v2.build([root], raw_dir, v3.v2_root(cache, maps), "local", "1", len,
+                    lambda piece, candidates, context: v2.validate(V2, candidates, piece, allow_new=True),
+                    hierarchy_cache=maps)["generated_blocks"] == 1
+    assert v3.build(*args, lambda piece, a, b, context: v3.validate(SELECTION, a, b, piece),
+                    hierarchy_cache=maps)["generated_blocks"] == 1
+    tail, stats = v3.render(docs, raw_dir, cache, "local", "1", len, 100000, hierarchy_cache=maps)
+    assert BASE in tail and EXTRA in tail
+    assert raw.render(docs, raw_dir, "local", "1", len, 100000)[1]["fallback_blocks"] == 0
+
+
 def test_retry_and_exact_quote():
     calls = []
     def handler(request):

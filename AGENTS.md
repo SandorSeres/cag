@@ -347,7 +347,14 @@ and why, link issues, and include the exact `curl` invocation plus response for 
 - `cag-api/relation_map.py` extracts literal-evidence-anchored name mentions
   and relation candidates during knowledge preparation, not per request.
   Store checkpoints separately in `/review/relation-map`, bind them to
-  source digests and model/revision/schema, and reject stale/partial documents.
+  source digests and model/revision/schema, and reject stale or unmarked partial
+  documents. Retry invalid model responses with a compact request, then bounded
+  smaller source spans, merging only validated rows into the original block.
+  Persistent extraction errors may publish an explicit empty fallback marker
+  in an otherwise aligned manifest, never a successful block checkpoint.
+  Retry markers at next preparation, preserve valid checkpoint keys, expose
+  fallback counts/locations in relation status, and refuse relation-based
+  benchmarks until these markers are resolved.
   Validate verbatim excerpts and both names; use actual block page ranges.
   Literal presence does not prove semantic correctness or identity. Equal
   name strings are only navigation hints; never auto-merge unrelated entities
@@ -383,8 +390,12 @@ and why, link issues, and include the exact `curl` invocation plus response for 
   across documents or create a new authoritative source.
 - Cache in `/review/semantic-denoise` (hierarchy-aware mode in its own subdirectory), signed
   against model/prompt/revision and source/raw/selected hierarchy context digests. The raw
-  and hierarchy builders retain their signatures. A changed context invalidates affected blocks. Never publish partial, stale or failed documents; fail enabled preparation
-  explicitly rather than silently reverting to raw relations. Disabling retains checkpoints.
+  and hierarchy builders retain their signatures. A changed context invalidates affected blocks. Never publish unmarked partial, stale or failed documents; fail enabled preparation
+  explicitly rather than silently reverting to raw relations. The explicitly marked raw
+  fallback block is the exception: keep original alignment with empty review entries
+  (including hierarchy-aware and consensus passes), never generate substitute facts
+  from it, and invalidate those review inputs when raw extraction recovers.
+  Disabling retains checkpoints.
 - `CAG_DENOISE_MAX_TOKENS` defaults to 40000, bounded by context headroom, not a compression
   target. Report candidate counts, coverage and included facts separately from accuracy.
 - `./benchmark.sh --comparison denoise` compares hierarchy+raw with hierarchy+reviewed
@@ -412,3 +423,4 @@ and why, link issues, and include the exact `curl` invocation plus response for 
   source-checked quality before promoting V3 or claiming superiority.
 
 - V3 model review exhaustion is an explicit exception to fail-closed preparation: after three attempts, use only the already validated V1 baseline for that source block, marked with `fallback_blocks` and `fallback_locations`. Do not checkpoint this as a successful review; retry it on the next preparation. Corrupt/stale/missing source data, storage and other errors remain fatal. Benchmark results with fallback blocks represent degraded V3, not a fully reviewed V3.
+

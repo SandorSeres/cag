@@ -77,24 +77,52 @@ def test_versions_checkpoints_and_bounded_cross_block_hints(tmp_path, monkeypatc
     assert build("2")["generated_blocks"] == 2
 
 
-def test_failed_block_not_published_and_resume(tmp_path, monkeypatch):
+def test_failed_block_marked_and_resume(tmp_path, monkeypatch):
     monkeypatch.setattr(rm, "CHUNK_TOKENS", 42)
     root, cache = tmp_path / "source", tmp_path / "cache"
     root.mkdir()
     text = "[P01]\nÉva neve itt Evelina.\n[P90]\nEvelina ismét hazatér."
     (root / "novel.txt").write_text(text, encoding="utf-8")
     def extract(piece):
-        if "hazatér" in piece:
+        if "Éva neve itt Evelina." not in piece:
             raise RuntimeError("model failed")
         return {"mentions": [["Éva", "Éva neve itt Evelina."]], "relations": []}
     first = rm.build([root], cache, "local", "1", len, extract)
-    assert first["failed_blocks"] == 1
+    assert first["failed_blocks"] == first["fallback_blocks"] == 1
+    assert len(list((cache / "blocks").glob("*.json"))) == 1
     doc = [("D008", "novel.txt", km.digest(text))]
-    assert rm.render(doc, cache, "local", "1", len, 2000)[0] == ""
+    tail, status = rm.render(doc, cache, "local", "1", len, 2000)
+    assert tail == ""
+    assert status["fallback_blocks"] == 1
+    assert status["fallback_locations"] == ["[D008/P90] #2"]
+    assert status["indexed_documents"] == 1
     second = rm.build([root], cache, "local", "1", len, lambda piece: {
         "mentions": [["Evelina", "Evelina ismét hazatér."]], "relations": []})
     assert second["reused_blocks"] == 1 and second["generated_blocks"] == 1
-    assert rm.render(doc, cache, "local", "1", len, 2000)[1]["indexed_documents"] == 1
+    assert rm.render(doc, cache, "local", "1", len, 2000)[1]["fallback_blocks"] == 0
+
+
+def test_split_retry_preserves_original_block_and_cache(tmp_path):
+    root, cache = tmp_path / "source", tmp_path / "cache"
+    root.mkdir()
+    a = "Anna a biztonsági felelős."
+    b = "Béla a fejlesztői csoport."
+    text = a + "\n" + b
+    (root / "a.txt").write_text(text, encoding="utf-8")
+    calls = []
+    def extract(piece):
+        calls.append(piece)
+        if piece == text:
+            raise RuntimeError("truncated")
+        return {"mentions": [[n, q] for n, q in (("Anna", a), ("Béla", b)) if q in piece],
+                "relations": []}
+    stats = rm.build([root], cache, "local", "1", len, extract)
+    assert stats["generated_blocks"] == 1 and stats["fallback_blocks"] == 0
+    blocks = rm.load_document(cache, "a.txt", km.digest(text), rm.signature("local", "1"))
+    assert len(blocks) == 1 and len(blocks[0]["mentions"]) == 2
+    assert len(calls) == 3
+    assert rm.build([root], cache, "local", "1", len, extract)["reused"] == 1
+    assert len(calls) == 3
 
 
 def test_cross_document_homonyms_are_not_merged(tmp_path):

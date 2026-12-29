@@ -230,6 +230,20 @@ class BenchmarkTests(unittest.TestCase):
             self.assertEqual(set(summary["variants"]), {"base", "semantic"})
             self.assertTrue(summary["all_llm_tests_valid"])
 
+    def test_relation_fallback_refuses_benchmark_before_model_calls(self):
+        for comparison in ("relations", "semantic", "denoise", "denoise-v3"):
+            app = types.SimpleNamespace(BASE_SYSTEM="base", SYSTEM="base+map",
+                KNOWLEDGE_TOKENS=100, RELATION_STATUS={"fallback_blocks": 1})
+            with tempfile.TemporaryDirectory() as temp:
+                qfile = Path(temp) / "q.json"
+                qfile.write_text('[{"id":"q","question":"test"}]')
+                args = ["benchmark", "--comparison", comparison, "--questions", str(qfile)]
+                with patch.dict(sys.modules, {"app": app}), patch.object(sys, "argv", args), patch.object(benchmark, "stream_one") as stream:
+                    with self.assertRaises(SystemExit) as exc:
+                        benchmark.main()
+                    self.assertEqual(exc.exception.code, 2)
+                    stream.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

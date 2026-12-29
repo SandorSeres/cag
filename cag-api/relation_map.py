@@ -6,7 +6,7 @@ from collections import defaultdict
 
 from knowledge_map import (
     CHUNK_TOKENS, chunks, digest, document_file, page_label,
-    read_json, source_paths, write_json,
+    read_json, source_paths, split_text, write_json,
 )
 
 SCHEMA = 1
@@ -100,20 +100,64 @@ def model_entry(client, url, model, piece, effort):
         body["reasoning_effort"] = effort
     import httpx
     error = None
-    for _ in range(2):
+    reason = "unknown"
+    for attempt in range(2):
+        if attempt:
+            body["messages"][0]["content"] = PROMPT + (
+                " RETRY: output one compact JSON object, at most 4 rows in each array. "
+                "Use short verbatim excerpts and empty arrays if no reliable evidence exists."
+            )
         try:
             response = client.post(url.rstrip("/") + "/chat/completions", json=body)
             response.raise_for_status()
+            reason = "invalid_json_or_schema"
             choice = response.json()["choices"][0]
+            reason = "nonstop_or_truncated_response"
             if choice.get("finish_reason") != "stop":
                 raise ValueError("incomplete relationship response")
+            reason = "invalid_json_or_schema"
             content = choice["message"]["content"].strip()
             if content.startswith("```"):
                 content = re.sub(r"^\x60{3}(?:json)?\s*|\s*\x60{3}$", "", content, flags=re.I)
             return validate(json.loads(content), piece)
         except (httpx.HTTPError, ValueError, KeyError, TypeError, IndexError, AttributeError) as exc:
             error = exc
-    raise RuntimeError("relationship generation failed: " + type(error).__name__) from error
+            if isinstance(exc, httpx.HTTPStatusError):
+                reason = f"http_{exc.response.status_code}"
+            elif isinstance(exc, httpx.HTTPError):
+                reason = type(exc).__name__
+            print(f"relation-map: attempt {attempt + 1}/2 failed ({reason})", flush=True)
+    raise RuntimeError(f"relationship generation failed ({reason})") from error
+
+
+def extract_block(piece, count, extract, log, depth=0):
+    """Retry smaller spans without changing original block/page alignment or signatures."""
+    try:
+        raw = extract(piece)
+        entry = validate(raw, piece)
+        rejected = raw.get("rejected", 0)
+        if type(rejected) is int and rejected > 0:
+            entry["rejected"] += rejected
+        return entry
+    except (RuntimeError, ValueError) as exc:
+        size = count(piece)
+        if depth >= 2 or size <= 1:
+            raise
+        parts = list(split_text(piece, count, max(1, (size + 1) // 2)))
+        if len(parts) < 2:
+            raise
+        log(f"relation-map: retry in {len(parts)} smaller spans ({type(exc).__name__})", flush=True)
+        entries = [extract_block(part, count, extract, log, depth + 1) for part in parts]
+        # Preserve evidence validation and the existing per-array schema limit.
+        result = {"mentions": [], "relations": [], "rejected": sum(e["rejected"] for e in entries)}
+        for kind in ("mentions", "relations"):
+            for i in range(max(len(e[kind]) for e in entries)):
+                for e in entries:
+                    if i < len(e[kind]) and e[kind][i] not in result[kind]:
+                        result[kind].append(e[kind][i])
+            result["rejected"] += max(0, len(result[kind]) - MAX_ROWS)
+            result[kind] = result[kind][:MAX_ROWS]
+        return result
 
 
 def load_document(cache, relative, version, sig):
@@ -133,6 +177,11 @@ def load_document(cache, relative, version, sig):
             rejected = block.get("rejected", 0)
             if type(rejected) is not int or rejected < 0:
                 return None
+            fallback = block.get("fallback", False)
+            if type(fallback) is not bool or (fallback and (entry["mentions"] or entry["relations"] or rejected)):
+                return None
+            if fallback:
+                entry["fallback"] = True
             blocks.append({**entry, "rejected": rejected, "pages": sorted(set(pages))})
     except (ValueError, KeyError, TypeError):
         return None
@@ -143,7 +192,8 @@ def build(roots, cache, model, revision, count, extract, log=print):
     """Use immutable source versions and resumable content-addressed block checkpoints."""
     sig = signature(model, revision)
     stats = {"documents": 0, "reused": 0, "generated_blocks": 0,
-             "reused_blocks": 0, "failed_blocks": 0, "rejected_rows": 0}
+             "reused_blocks": 0, "failed_blocks": 0, "rejected_rows": 0,
+             "fallback_blocks": 0, "fallback_locations": []}
     active_docs, active_blocks = set(), set()
     for relative, path in source_paths(roots):
         text = path.read_text(encoding="utf-8")
@@ -155,18 +205,17 @@ def build(roots, cache, model, revision, count, extract, log=print):
         pieces = list(chunks(text, count, CHUNK_TOKENS))
         keys = [digest(sig + "\n" + piece) for piece, _ in pieces]
         active_blocks.update(k + ".json" for k in keys)
-        if old is not None:
+        if old is not None and not any(b.get("fallback") for b in old):
             stats["reused"] += 1
             stats["rejected_rows"] += sum(b["rejected"] for b in old)
             continue
         blocks = []
-        complete = True
         for number, ((piece, pages), checkpoint_key) in enumerate(zip(pieces, keys), 1):
             checkpoint = cache / "blocks" / (checkpoint_key + ".json")
             cached = read_json(checkpoint)
             try:
                 entry = validate(cached, piece)
-                if entry["rejected"]:
+                if entry["rejected"] or cached.get("fallback"):
                     raise ValueError("invalid checkpoint")
                 entry["rejected"] = cached.get("rejected", 0)
                 if type(entry["rejected"]) is not int or entry["rejected"] < 0:
@@ -175,24 +224,22 @@ def build(roots, cache, model, revision, count, extract, log=print):
             except ValueError:
                 log(f"relation-map: {relative}, block {number}", flush=True)
                 try:
-                    raw = extract(piece)
-                    entry = validate(raw, piece)
-                    # model_entry may already have rejected rows.
-                    rejected = raw.get("rejected", 0)
-                    if type(rejected) is int and rejected > 0:
-                        entry["rejected"] += rejected
+                    entry = extract_block(piece, count, extract, log)
+                except (RuntimeError, ValueError) as exc:
+                    # Explicit empty alignment marker, not a successful checkpoint.
+                    # The next preparation retries only this missing extraction.
+                    stats["failed_blocks"] += 1
+                    stats["fallback_blocks"] += 1
+                    stats["fallback_locations"].append(f"{relative} #{number}")
+                    entry = {"mentions": [], "relations": [], "rejected": 0, "fallback": True}
+                    log(f"relation-map: WARNING {relative}, block {number} failed "
+                        f"({type(exc).__name__}); no relation hints; retry next preparation", flush=True)
+                else:
                     write_json(checkpoint, entry)
                     stats["generated_blocks"] += 1
-                except (RuntimeError, ValueError) as exc:
-                    # Do not publish a partial document or cache a failed extraction.
-                    stats["failed_blocks"] += 1
-                    complete = False
-                    log(f"relation-map: block failed ({type(exc).__name__})", flush=True)
-                    continue
             stats["rejected_rows"] += entry["rejected"]
             blocks.append({**entry, "pages": pages})
-        if complete:
-            write_json(manifest, {"signature": sig, "version": version, "blocks": blocks})
+        write_json(manifest, {"signature": sig, "version": version, "blocks": blocks})
     if not stats["failed_blocks"]:
         for folder, active in ((cache / "documents", active_docs), (cache / "blocks", active_blocks)):
             for path in folder.glob("*.json"):
@@ -212,8 +259,9 @@ def spread(locations, limit=8):
 def render(documents, cache, model, revision, count, budget):
     stats = {"documents": len(documents), "indexed_documents": 0, "blocks": 0,
              "rejected_rows": 0, "recurring_names": 0, "relations": 0,
-             "included_names": 0, "included_relations": 0, "tokens": 0}
-    if cache is None or budget <= 0:
+             "included_names": 0, "included_relations": 0, "tokens": 0,
+             "fallback_blocks": 0, "fallback_locations": []}
+    if cache is None:
         return "", stats
     sig = signature(model, revision)
     names, edges, labels = defaultdict(set), defaultdict(set), {}
@@ -225,6 +273,10 @@ def render(documents, cache, model, revision, count, budget):
         stats["blocks"] += len(blocks)
         for i, block in enumerate(blocks, 1):
             loc = (doc_id, i, page_label(doc_id, block["pages"]))
+            if block.get("fallback"):
+                stats["fallback_blocks"] += 1
+                stats["fallback_locations"].append(f"{loc[2]} #{i}")
+                continue
             stats["rejected_rows"] += block["rejected"]
             for name in [row[0] for row in block["mentions"]] + [
                     name for row in block["relations"] for name in (row[0], row[2])]:
