@@ -365,9 +365,9 @@ and why, link issues, and include the exact `curl` invocation plus response for 
   checkpoints and do not change the gateway flags. Test all four configurations.
   Human source scoring remains required.
 
-## Experimental semantic denoising
+## Semantic denoising
 
-- The feature branch adds an optional offline review layer after raw relation extraction
+- The application includes an optional offline review layer after raw relation extraction
   (`CAG_SEMANTIC_DENOISE=1` in Compose; requires the relation layer). It replaces the raw
   relation tail, never appends noise alongside the reviewed facts. Preserve raw checkpoints
   and keep the base and hierarchy prefixes identical. No per-request model calls.
@@ -392,7 +392,7 @@ and why, link issues, and include the exact `curl` invocation plus response for 
   explicitly disable denoising. Source review and recall/noise measurements are required.
 
 
-### V3 semantic consensus (default on the feature branch)
+### V3 semantic consensus (default)
 
 - `CAG_DENOISE_VERSION=3` by default, 1/2 for reproducibility. V1
   implementation and signature are frozen in `semantic_denoise_v1.py`;
