@@ -390,3 +390,23 @@ and why, link issues, and include the exact `curl` invocation plus response for 
 - `./benchmark.sh --comparison denoise` compares hierarchy+raw with hierarchy+reviewed
   using exactly two existing preflight-verified logical sessions; existing comparisons
   explicitly disable denoising. Source review and recall/noise measurements are required.
+
+
+### V3 semantic consensus (default on the feature branch)
+
+- `CAG_DENOISE_VERSION=3` by default, 1/2 for reproducibility. V1
+  implementation and signature are frozen in `semantic_denoise_v1.py`;
+  V2 remains unchanged. V3 selects V2 indices and up to two original-block
+  verbatim source excerpts; never generate new free-text statements or
+  allow the model to delete/rewrite V1. Preserve V1's exact budgeted tail
+  before adding anything. A budget shortfall or retained V1 noise must
+  be surfaced, not represented as a quality win.
+- Reuse V1 root and V2 hierarchy-aware cache; isolate standalone V2
+  and V3's two modes. All V3 manifests bind to source/version, prior
+  outputs and hierarchy context. Validate quote anchors and candidate
+  indices, atomically publish complete documents only. No retrieval or
+  extra per-question calls; no changes to base text/hierarchy or KV routing.
+- `--comparison denoise-v3` measures V2 vs V3 using the same two
+  preflight-verified logical sessions, cache statistics and questions.
+  `--comparison denoise` compares raw vs active denoise. Require
+  source-checked quality before promoting V3 or claiming superiority.

@@ -17,7 +17,9 @@ import tiktoken
 from review import Review, document_ids
 from knowledge_map import layer_cache_dir, render as render_knowledge_map
 from relation_map import render as render_relation_map
-from semantic_denoise import render as render_semantic_denoise
+import semantic_denoise as denoise_v2
+import semantic_denoise_v1 as denoise_v1
+import semantic_consensus as consensus
 from output_export import render_markdown
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi import FastAPI, HTTPException
@@ -626,10 +628,30 @@ DENOISE_BUDGET = max(0, int(os.getenv("CAG_DENOISE_MAX_TOKENS", "40000")))
 if CONTEXT_LIMIT:
     DENOISE_BUDGET = min(DENOISE_BUDGET, max(
         0, int(CONTEXT_LIMIT * 0.90) - MAP_KNOWLEDGE_TOKENS - 256))
-denoise_tail, DENOISE_STATUS = render_semantic_denoise(
-    MAP_DOCUMENTS, relation_dir, denoise_dir,
-    os.getenv("LLM_MODEL", "shared-local"), os.getenv("CAG_MAP_REVISION", "1"),
-    est_tokens, DENOISE_BUDGET, hierarchy_cache=map_dir)
+denoise_version = consensus.version() if denoise_dir is not None else None
+denoise_args = (MAP_DOCUMENTS, relation_dir)
+denoise_config = (os.getenv("LLM_MODEL", "shared-local"), os.getenv("CAG_MAP_REVISION", "1"),
+                  est_tokens, DENOISE_BUDGET)
+V2_DENOISE_SYSTEM = MAP_SYSTEM
+V2_DENOISE_KNOWLEDGE_TOKENS = MAP_KNOWLEDGE_TOKENS
+V2_DENOISE_STATUS = {}
+if denoise_version in (2, 3):
+    v2_tail, V2_DENOISE_STATUS = denoise_v2.render(
+        *denoise_args, consensus.v2_root(denoise_dir, map_dir), *denoise_config, hierarchy_cache=map_dir)
+    V2_DENOISE_STATUS["version"] = 2
+    V2_DENOISE_SYSTEM = MAP_SYSTEM + v2_tail
+    V2_DENOISE_KNOWLEDGE_TOKENS = est_tokens(V2_DENOISE_SYSTEM) + CHATML_OVERHEAD_TOKENS
+if denoise_version == 3:
+    denoise_tail, DENOISE_STATUS = consensus.render(
+        *denoise_args, denoise_dir, *denoise_config, hierarchy_cache=map_dir)
+elif denoise_version == 2:
+    denoise_tail, DENOISE_STATUS = v2_tail, V2_DENOISE_STATUS.copy()
+elif denoise_version == 1:
+    denoise_tail, DENOISE_STATUS = denoise_v1.render(*denoise_args, denoise_dir, *denoise_config)
+    DENOISE_STATUS["hierarchy_aware"] = False
+else:
+    denoise_tail, DENOISE_STATUS = denoise_v2.render(*denoise_args, None, *denoise_config)
+DENOISE_STATUS["version"] = denoise_version
 DENOISE_STATUS["enabled"] = denoise_dir is not None
 DENOISE_STATUS["budget_tokens"] = DENOISE_BUDGET if denoise_dir is not None else 0
 RELATION_STATUS["included_in_prefix"] = relation_dir is not None and denoise_dir is None

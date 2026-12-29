@@ -739,6 +739,8 @@ nem mértük Sparkon.
 
 ## Szemantikus zajszűrés (kísérleti feature ág)
 
+Az alábbi V2-mechanizmusra épül a szakasz végén leírt, alapértelmezett V3.
+
 A `feature/semantic-denoise` ág a meglévő kapcsolati térkép után egy második,
 offline forrásalapú felülvizsgálati lépést ad. A cél **nem a tömörítés**, hanem
 a szemantikailag hasznos, kevésbé zajos navigáció. A nyers gráfszerű jelöltek
@@ -779,7 +781,7 @@ nem kerül melléjük, mert az visszahozná az elvetett zajt.
   `/review/semantic-denoise/hierarchy-aware` alkönyvtárba ment. A csak
   szemantikus és a hierarchikus+szemantikus mód checkpointjai külön
   megmaradnak. Megváltozott forrás, nyers térkép vagy felhasznált
-  hierarchikus kontextus esetén az érintett blokk újrafut. Az új
+  hierarchikus kontextus esetén az érintett blokk újrafut. A
   2-es denoise séma egyszeri újrafeldolgozást igényel, a nyers és a
   hierarchikus checkpointok változatlanul felhasználhatók.
   Hibás dokumentumnál nem publikálunk részleges eredményt; az indítás
@@ -806,11 +808,13 @@ curl -s localhost:8091/knowledge | python3 -m json.tool
 ```
 
 A feature ágon a zajszűrés alapból bekapcsolt, ha a kapcsolati réteg aktív.
+A verzió alapból V3; az előző változatok külön is kiválaszthatók.
 A `CAG_SEMANTIC_DENOISE=0 ./start.sh` visszaállítja a nyers kapcsolati
 prefixet a checkpointok törlése nélkül. Ha `CAG_RELATION_MAP=0`, a
 zajszűrés sem fut. `CAG_KNOWLEDGE_MAP=0` esetén a zajszűrés
-önállóan működik, hierarchikus viszonyítás és új jelölt nélküli
-állításkinyerés nélkül. Aktív, de hiányos vagy elavult hierarchikus
+önállóan működik, hierarchikus viszonyítás nélkül. V2-ben ilyenkor
+nincs új jelölt nélküli állításkinyerés; V3-ban a pontos forrásidézet
+kiválasztása továbbra is lehetséges. Aktív, de hiányos vagy elavult hierarchikus
 térkép esetén nincs észrevétlen visszaesés: az indítás megáll.
 
 A `relation_map.included_in_prefix` jelzi, hogy a nyers réteg valóban
@@ -858,3 +862,86 @@ bizonyítékokat ellenőrizd az eredeti forrásokkal. Külön mérd a hibás
 eldobott információkat, a névfeloldást és a távoli források megtalálását.
 A kisebb rétegméret önmagában nem siker. A módosított, hierarchiát is használó feature tényleges minősége
 és futásideje még nincs Sparkon validálva.
+
+
+### V3 – információmegőrző szemantikus desztilláció (alapértelmezett)
+
+A V2 hierarchiafüggő zajszűrés javíthatja a kiegészítő információk
+megtalálását, de eldobhat korábban hasznos V1-jelölteket. A V3 nem
+generál egy harmadik szabad szöveges összefoglalót. Az offline munkafolyamat:
+
+1. Az eredeti forráson, a változatlan nyers kapcsolati térképen és a
+   már elkészült V1/V2 checkpointokon dolgozik. V1 a régi, hierarchiától
+   független felülvizsgálat, V2 a hierarchiához igazított felülvizsgálat.
+2. A teljes V1-réteg a meglévő determinisztikus keretezéssel védett
+   alap. V3 nem írhatja át vagy törölheti a V1-ben már beválogatott
+   névalakokat és állításokat. Ez konzervatív: a V1 esetleges zaját nem
+   tekintjük bizonyítottan eltávolítottnak.
+3. A helyi modell csak V2-sorazonosítókat választhat ki és legfeljebb
+   két, az eredeti blokkban szereplő, szó szerinti forrásrészletet
+   jelölhet ki. Külön figyel a hiányzó névazonosságra, állapotváltozásra,
+   időrendre és távoli kapcsolódásra. A hierarchikus térkép navigációs
+   támpont, nem bizonyíték. Új szabad szöveges állítás nem engedélyezett.
+   A program kiszűri az egzakt ismétléseket, ellenőrzi a hivatkozott
+   indexeket, az idézet tényleges előfordulását (NFC és whitespace
+   normalizálás után) és az entitáshorgonyokat. A jelentés és a
+   nem szó szerinti ismétlések szűrése továbbra is modellfüggő.
+4. A kiegészítéseket csak a megmaradt tokenkeretből válogatja be.
+   A forrásrészletek külön `FORRÁSRÉSZLET-JELÖLT`, az új névpozíciók
+   `NÉVALAK-KIEGÉSZÍTÉS` jelölést kapnak. A teljes forrásszöveg,
+   katalógus és opcionális hierarchikus térkép változatlan, és a
+   nyers kapcsolati térkép nem kerül a desztillált réteg mellé.
+5. A V1/V2 és V3 dokumentumlenyomatokhoz, bemeneti eredményekhez,
+   modellhez és prompthoz kötött checkpointok újrafelhasználhatók.
+   V3 külön `/review/semantic-denoise/consensus-v3/` könyvtárban
+   tárolódik, külön hierarchikus és önálló módban. A korábbi V1
+   és a hierarchikus V2 cache formátuma és helye megmarad. Az önálló
+   V2 új `standalone-v2/` helyet használ, így nem ütközhet V1-gyel;
+   korábbi gyökérben tárolt önálló V2 egyszer újraépülhet.
+   Meglévő érvényes V1/V2 esetén csak a V3 kiválasztása fut le.
+   Új tudásbázison mindhárom offline menet szükséges. A részleges
+   vagy elavult eredmény nem kerül a gateway prefixébe.
+
+A `/knowledge` végponton olvasható a `semantic_denoise.version`,
+a `protected_v1_facts` és `protected_v1_included`, illetve a
+`protected_v1_names` és `protected_v1_names_included`. Ezek egyezése
+mutatja, hogy a teljes V1-alap belefért; a
+`protected_v1_budget_limited` jelzi, ha nem. A
+`added_facts`, `included_added_facts`, `evidence_quotes`,
+`included_evidence_quotes`, `added_names`, `included_added_names`
+és `v3_invalid_rows` az új réteg eredményét és keretét mutatják,
+nem szemantikai pontossági mérőszámok.
+
+```bash
+# V3 (default, hierarchikus térképpel)
+CAG_DENOISE_VERSION=3 ./start.sh
+# Korábbi módszerek reprodukálása:
+CAG_DENOISE_VERSION=1 ./start.sh
+CAG_DENOISE_VERSION=2 ./start.sh
+# Csak szemantikus V3, hierarchia nélkül:
+CAG_KNOWLEDGE_MAP=0 CAG_DENOISE_VERSION=3 ./start.sh
+# Nyers kapcsolat, desztilláció nélkül:
+CAG_SEMANTIC_DENOISE=0 ./start.sh
+```
+
+A V3 nem kérdésenként futó harness vagy RAG: a teljes állandó
+prefix a KV-cache-ben marad. Egy kérdéshez továbbra is egy modellhívás
+szükséges. A V3 nagyobb lehet V1/V2-nél; hideg prefix-előmelegítés
+szükséges, a meleg KV-cache gyorsulását mérni kell.
+
+Végső A/B ellenőrzés a korábbi kérdéssorral, ugyanabban a konténerben:
+
+```bash
+./benchmark.sh --comparison denoise-v3 --repeats 3
+# Közvetlenül összevethető a korábbi raw-v2 futással:
+./benchmark.sh --comparison denoise --repeats 3
+```
+
+Az első V2-t és V3-at, a második a nyers kapcsolati és az aktív
+zajszűrt réteget hasonlítja össze, változatlan alap/hierarchikus
+prefixszel. Két logikai session, váltott sorrend, előmelegítés és
+cache-hit preflight marad. A fizikai slotot csak a backend logja
+igazolja. A döntéshez külön ellenőrizni kell a források alapján a
+helyes azonosságot, távoli összefüggést és a hamis állításokat,
+valamint a V1-megőrzést és a cache-hit arányt. A V3 tényleges
+válaszminőségéről csak Sparkos mérés után lehet dönteni.

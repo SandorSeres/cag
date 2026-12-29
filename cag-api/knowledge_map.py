@@ -346,16 +346,30 @@ def main():
                     os.getenv("CAG_REASONING_EFFORT", "")))
             print("relation-map:", json.dumps(relation_stats), flush=True)
             if denoise_cache is not None:
-                import semantic_denoise
-                denoise_stats = semantic_denoise.build(
-                    roots, relation_cache, denoise_cache, model, revision, count,
-                    lambda text, candidates, context=None: semantic_denoise.model_entry(
-                        client, os.environ["LLM_URL"], model, text, candidates,
-                        os.getenv("CAG_REASONING_EFFORT", ""), context),
-                    hierarchy_cache=cache)
-                print("semantic-denoise:", json.dumps(denoise_stats), flush=True)
-                if denoise_stats["failed_documents"]:
-                    raise RuntimeError("Incomplete semantic denoise; retry preparation or disable CAG_SEMANTIC_DENOISE.")
+                import semantic_denoise as v2
+                import semantic_denoise_v1 as v1
+                import semantic_consensus as v3
+                selected = v3.version()
+                url = os.environ["LLM_URL"]
+                effort = os.getenv("CAG_REASONING_EFFORT", "")
+                def complete(label, result):
+                    print(label + ":", json.dumps(result), flush=True)
+                    if result["failed_documents"]:
+                        raise RuntimeError("Incomplete " + label + "; retry preparation or disable CAG_SEMANTIC_DENOISE.")
+                if selected in (1, 3):
+                    complete("semantic-denoise V1", v1.build(
+                        roots, relation_cache, denoise_cache, model, revision, count,
+                        lambda text, candidates: v1.model_entry(client, url, model, text, candidates, effort)))
+                if selected in (2, 3):
+                    complete("semantic-denoise V2", v2.build(
+                        roots, relation_cache, v3.v2_root(denoise_cache, cache), model, revision, count,
+                        lambda text, candidates, context=None: v2.model_entry(
+                            client, url, model, text, candidates, effort, context), hierarchy_cache=cache))
+                if selected == 3:
+                    complete("semantic-denoise V3", v3.build(
+                        roots, relation_cache, denoise_cache, model, revision, count,
+                        lambda text, first, second, context: v3.model_entry(
+                            client, url, model, text, first, second, context, effort), hierarchy_cache=cache))
 
 
 

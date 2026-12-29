@@ -163,6 +163,39 @@ class BenchmarkTests(unittest.TestCase):
             self.assertEqual(set(summary["variants"]), {"raw", "denoise"})
             self.assertTrue(summary["all_llm_tests_valid"])
 
+    def test_v3_comparison_exact_two_prefixes(self):
+        app = types.SimpleNamespace(BASE_SYSTEM="base", MAP_SYSTEM="hierarchy",
+            V2_DENOISE_SYSTEM="hierarchy+v2", SYSTEM="hierarchy+v3", V2_DENOISE_KNOWLEDGE_TOKENS=130, V2_DENOISE_STATUS={"indexed_documents": 1, "documents": 1}, DENOISE_STATUS={"indexed_documents": 1, "documents": 1}, MODEL_CONTEXT=1000, MAX_TOKENS=50,
+            REASONING_EFFORT="low", MAP_STATUS={"tokens": 10},
+            RELATION_STATUS={"tokens": 20, "indexed_documents": 1, "documents": 1}, BASE_KNOWLEDGE_TOKENS=100,
+            MAP_KNOWLEDGE_TOKENS=110, KNOWLEDGE_TOKENS=135, LLM="http://mock",
+            route_question=lambda q: (q, None),
+            request_body=lambda q, **kwargs: {"messages": [
+                {"role": "system", "content": "hierarchy+v2"},
+                {"role": "user", "content": q}]},
+            answer_with_sources=lambda a: (a, []))
+        calls = []
+        def stream(client, url, body, session, threshold):
+            prefix = body["messages"][0]["content"]
+            self.assertEqual(prefix, "hierarchy+v2" if session == "vizsla-cag-1" else "hierarchy+v3")
+            calls.append(session)
+            return {"speed_valid": True, "cache_hit": .999, "ttft_s": .1,
+                    "answer": "ok", "finish_reason": "stop"}
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp)
+            qfile = path / "q.json"
+            qfile.write_text('[{"id":"q","question":"test"}]')
+            args = ["benchmark", "--comparison", "denoise-v3", "--questions", str(qfile),
+                    "--output-dir", str(path / "pass"), "--repeats", "1"]
+            with patch.dict(sys.modules, {"app": app}), patch.object(sys, "argv", args), patch.object(benchmark, "stream_one", stream):
+                self.assertEqual(benchmark.main(), 0)
+            self.assertEqual(calls, ["vizsla-cag-1", "vizsla-cag-2"] * 4)
+            config = json.loads(next((path / "pass").glob("*/config.json")).read_text())
+            self.assertEqual(config["estimated_prefix_tokens"], {"v2": 130, "v3": 135})
+            summary = json.loads(next((path / "pass").glob("*/summary.json")).read_text())
+            self.assertEqual(set(summary["variants"]), {"v2", "v3"})
+            self.assertTrue(summary["all_llm_tests_valid"])
+
     def test_semantic_comparison_exact_two_prefixes(self):
         app = types.SimpleNamespace(BASE_SYSTEM="base", MAP_SYSTEM="base",
             SYSTEM="base+relations", MODEL_CONTEXT=1000, MAX_TOKENS=50,

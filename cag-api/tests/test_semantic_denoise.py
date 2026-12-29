@@ -107,13 +107,14 @@ def test_gateway_raw_vs_reviewed_and_opt_out(tmp_path, monkeypatch):
     import tiktoken
     count = lambda text: len(tiktoken.get_encoding("o200k_base").encode_ordinary(text))
     root, raw_cache, cleaned = fixture(tmp_path, count)
-    sd.build([root], raw_cache, cleaned, "shared-local", "1", count,
+    sd.build([root], raw_cache, cleaned / "standalone-v2", "shared-local", "1", count,
              lambda text, candidate: sd.validate(CLEAN, candidate, text))
     for k, v in {"LLM_URL": "http://unused/v1", "KNOWLEDGE_DIR": str(root), "MERGE_SOURCES": "",
                  "REVIEW_DIR": "", "LLM_CONTEXT_TOKENS": "65536", "LLM_MODEL": "shared-local",
                  "CAG_RELATION_DIR": str(raw_cache), "CAG_DENOISE_DIR": str(cleaned),
                  "CAG_KNOWLEDGE_MAP": "0", "CAG_RELATION_MAP": "1", "CAG_MAP_REVISION": "1"}.items():
         monkeypatch.setenv(k, v)
+    monkeypatch.setenv("CAG_DENOISE_VERSION", "2")
     async_client = httpx.AsyncClient
     monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: async_client(trust_env=False, **kw))
     try:
@@ -157,6 +158,7 @@ def test_prep_respects_switch_and_reuses_raw(tmp_path, monkeypatch):
                  "CAG_DENOISE_DIR": str(cleaned), "CAG_KNOWLEDGE_MAP": "0",
                  "CAG_RELATION_MAP": "1", "CAG_MAP_REVISION": "1"}.items():
         monkeypatch.setenv(k, v)
+    monkeypatch.setenv("CAG_DENOISE_VERSION", "2")
     monkeypatch.setenv("CAG_SEMANTIC_DENOISE", "0")
     km.main()
     assert not cleaned.exists()
@@ -288,6 +290,7 @@ def test_gateway_hierarchy_aware_prefix(tmp_path, monkeypatch):
                  "CAG_MAP_DIR": str(maps), "CAG_KNOWLEDGE_MAP": "1", "CAG_RELATION_MAP": "1",
                  "CAG_MAP_REVISION": "1", "CAG_SEMANTIC_DENOISE": "1"}.items():
         monkeypatch.setenv(k, v)
+    monkeypatch.setenv("CAG_DENOISE_VERSION", "2")
     async_client = httpx.AsyncClient
     monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: async_client(trust_env=False, **kw))
     try:
@@ -321,6 +324,7 @@ def test_prep_passes_hierarchy_to_model(tmp_path, monkeypatch):
                  "CAG_KNOWLEDGE_MAP": "1", "CAG_RELATION_MAP": "1",
                  "CAG_MAP_REVISION": "1", "CAG_SEMANTIC_DENOISE": "1"}.items():
         monkeypatch.setenv(k, v)
+    monkeypatch.setenv("CAG_DENOISE_VERSION", "2")
     km.main()
     assert len(calls) == 1 and calls[0]["current"]["summary"] == "Evila szerepe."
     km.main()

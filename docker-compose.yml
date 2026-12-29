@@ -41,6 +41,7 @@ services:
       - CAG_RELATION_DIR=/review/relation-map
       - CAG_RELATION_MAP=${CAG_RELATION_MAP:-1}
       - CAG_SEMANTIC_DENOISE=${CAG_SEMANTIC_DENOISE:-1}
+      - CAG_DENOISE_VERSION=${CAG_DENOISE_VERSION:-3}
       - CAG_DENOISE_DIR=/review/semantic-denoise
       - CAG_REASONING_EFFORT=${CAG_REASONING_EFFORT:-low}
     volumes:
@@ -67,6 +68,7 @@ services:
       - CAG_RELATION_DIR=/review/relation-map
       - CAG_RELATION_MAP=${CAG_RELATION_MAP:-1}
       - CAG_SEMANTIC_DENOISE=${CAG_SEMANTIC_DENOISE:-1}
+      - CAG_DENOISE_VERSION=${CAG_DENOISE_VERSION:-3}
       - CAG_DENOISE_DIR=/review/semantic-denoise
       - CAG_KNOWLEDGE_MAP=${CAG_KNOWLEDGE_MAP:-1}
       - CAG_MAP_MAX_TOKENS=${CAG_MAP_MAX_TOKENS:-20000}

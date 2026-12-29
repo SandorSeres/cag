@@ -106,8 +106,8 @@ def summarize(rows, variants=("base", "map")):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--comparison", choices=("hierarchy", "relations", "semantic", "denoise"), default="hierarchy",
-                        help="hierarchy: base vs map; relations: map vs map+relations; semantic: base vs relation-only; denoise: raw vs reviewed relations (two slots).")
+    parser.add_argument("--comparison", choices=("hierarchy", "relations", "semantic", "denoise", "denoise-v3"), default="hierarchy",
+                        help="hierarchy: base vs map; relations: map vs map+relations; semantic: base vs relation-only; denoise: raw vs configured reviewed relations; denoise-v3: V2 vs V3 (two slots).")
     parser.add_argument("--questions", type=Path)
     parser.add_argument("--output-dir", type=Path, default=Path("benchmark-results"))
     parser.add_argument("--repeats", type=int, default=3)
@@ -130,7 +130,9 @@ def main():
     # No preparation or change to the running gateway's configuration.
     flags = {"CAG_KNOWLEDGE_MAP": "0" if args.comparison == "semantic" else "1",
              "CAG_RELATION_MAP": "0" if args.comparison == "hierarchy" else "1",
-             "CAG_SEMANTIC_DENOISE": "1" if args.comparison == "denoise" else "0"}
+             "CAG_SEMANTIC_DENOISE": "1" if args.comparison in ("denoise", "denoise-v3") else "0"}
+    if args.comparison == "denoise-v3":
+        flags["CAG_DENOISE_VERSION"] = "3"
     previous = {k: os.environ.get(k) for k in flags}
     os.environ.update(flags)
     try:
@@ -154,6 +156,16 @@ def main():
             if coverage["indexed_documents"] != coverage["documents"]:
                 parser.error("Incomplete denoise comparison coverage. Check knowledge-prep logs.")
         sessions = {"raw": "vizsla-cag-1", "denoise": "vizsla-cag-2"}
+    elif args.comparison == "denoise-v3":
+        prefixes = {"v2": cag.V2_DENOISE_SYSTEM, "v3": cag.SYSTEM}
+        estimated = {"v2": cag.V2_DENOISE_KNOWLEDGE_TOKENS, "v3": cag.KNOWLEDGE_TOKENS}
+        if (map_system == cag.BASE_SYSTEM or any(p == map_system for p in prefixes.values())
+                or prefixes["v2"] == prefixes["v3"]):
+            parser.error("Both distinct V2/V3 layers must be prepared. Run CAG_DENOISE_VERSION=3 ./start.sh.")
+        for coverage in (cag.V2_DENOISE_STATUS, cag.DENOISE_STATUS):
+            if coverage["indexed_documents"] != coverage["documents"]:
+                parser.error("Incomplete V2/V3 comparison coverage.")
+        sessions = {"v2": "vizsla-cag-1", "v3": "vizsla-cag-2"}
     elif args.comparison == "relations":
         prefixes = {"map": map_system, "relations": cag.SYSTEM}
         estimated = {"map": map_tokens, "relations": cag.KNOWLEDGE_TOKENS}
