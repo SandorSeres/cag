@@ -899,8 +899,13 @@ generál egy harmadik szabad szöveges összefoglalót. Az offline munkafolyamat
    V2 új `standalone-v2/` helyet használ, így nem ütközhet V1-gyel;
    korábbi gyökérben tárolt önálló V2 egyszer újraépülhet.
    Meglévő érvényes V1/V2 esetén csak a V3 kiválasztása fut le.
-   Új tudásbázison mindhárom offline menet szükséges. A részleges
-   vagy elavult eredmény nem kerül a gateway prefixébe.
+   Új tudásbázison mindhárom offline menet szükséges. A hiányos vagy
+   elavult forrás/checkpoint továbbra is blokkolja az indítást. Ha viszont
+   egy V3 modell-felülvizsgálat három próbálkozás után sem használható,
+   az érintett blokk csak a már ellenőrzött V1-alapot használja, új
+   kiegészítés nélkül. A rendszer figyelmeztetést ad, és a következő
+   előkészítéskor újrapróbálja kizárólag az ilyen blokkokat. A sikeres
+   checkpointokat megtartja.
 
 #### 1. Offline tudásbázis-előkészítés
 
@@ -980,7 +985,10 @@ mutatja, hogy a teljes V1-alap belefért; a
 `added_facts`, `included_added_facts`, `evidence_quotes`,
 `included_evidence_quotes`, `added_names`, `included_added_names`
 és `v3_invalid_rows` az új réteg eredményét és keretét mutatják,
-nem szemantikai pontossági mérőszámok.
+nem szemantikai pontossági mérőszámok. A `fallback_blocks` és
+`fallback_locations` jelzi azokat a V3 blokkokat, amelyeknél a modell
+felülvizsgálata nem sikerült, és csak a V1-alap került a prefixbe.
+A teljes V3 minőségi benchmarkhoz `fallback_blocks=0` kívánatos.
 
 ```bash
 # V3 (default, hierarchikus térképpel)

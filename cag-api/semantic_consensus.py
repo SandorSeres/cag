@@ -97,7 +97,16 @@ def checked(value, first, second, piece=None):
     if clean["invalid"] or type(invalid) is not int or invalid < 0:
         raise ValueError("invalid V3 checkpoint")
     clean["invalid"] = invalid
+    fallback = value.get("fallback", False)
+    if type(fallback) is not bool or (fallback and (clean["keep_v2"] or clean["evidence"])):
+        raise ValueError("invalid V3 fallback checkpoint")
+    if fallback:
+        clean["fallback"] = True
     return clean
+
+
+class ReviewUnavailable(RuntimeError):
+    """The model did not produce a usable review; source/cache errors are separate."""
 
 
 def model_entry(client, url, model, piece, first, second, context, effort):
@@ -109,23 +118,39 @@ def model_entry(client, url, model, piece, first, second, context, effort):
     if effort and effort.lower() != "none":
         body["reasoning_effort"] = effort
     error = None
-    for _ in range(2):
+    reason = "unknown"
+    for attempt in range(3):
+        if attempt:
+            # Retry a compact selection rather than repeatedly demanding a long quote.
+            body["messages"][0]["content"] = PROMPT + (
+                ' RETRY: output ONLY one compact JSON object; if uncertain, use empty arrays. '
+                'Prefer valid zero-based indices; do not guess an excerpt. '
+                'On this retry return "evidence":[]; no quotations are required.'
+            )
         try:
             response = client.post(url.rstrip("/") + "/chat/completions", json=body)
             response.raise_for_status()
             choice = response.json()["choices"][0]
             if choice.get("finish_reason") != "stop":
+                reason = "truncated_or_nonstop"
                 raise ValueError("incomplete V3 response")
+            reason = "invalid_json_or_schema"
             content = choice["message"]["content"].strip()
             if content.startswith("```"):
                 content = re.sub(r"^\x60{3}(?:json)?\s*|\s*\x60{3}$", "", content, flags=re.I)
             clean = validate(json.loads(content), first, second, piece)
             if clean["invalid"] and not (clean["keep_v2"] or clean["evidence"]):
+                reason = "all_rows_invalid"
                 raise ValueError("all returned rows invalid")
             return clean
         except (httpx.HTTPError, ValueError, KeyError, TypeError, IndexError, AttributeError) as exc:
             error = exc
-    raise RuntimeError("semantic V3 failed: " + type(error).__name__) from error
+            if isinstance(exc, httpx.HTTPStatusError):
+                reason = f"http_{exc.response.status_code}"
+            elif isinstance(exc, httpx.HTTPError):
+                reason = type(exc).__name__
+            print(f"semantic-denoise V3: review attempt {attempt + 1}/3 failed ({reason})", flush=True)
+    raise ReviewUnavailable(f"semantic V3 review unavailable ({reason})") from error
 
 
 def inputs(raw_cache, cache, hierarchy, relative, source_version, model, revision):
@@ -161,7 +186,7 @@ def build(roots, raw_cache, cache, model, revision, count, extract, log=print, *
     target = v3_root(cache, hierarchy_cache)
     sig = signature(model, revision)
     stats = dict(documents=0, reused=0, generated_blocks=0, reused_blocks=0,
-                 failed_documents=0, failed_blocks=0)
+                 failed_documents=0, failed_blocks=0, fallback_blocks=0)
     for relative, path in km.source_paths(roots):
         stats["documents"] += 1
         text = path.read_text(encoding="utf-8")
@@ -170,7 +195,8 @@ def build(roots, raw_cache, cache, model, revision, count, extract, log=print, *
         if data is None:
             stats["failed_documents"] += 1
             continue
-        if load_document(target, relative, source_version, sig, data) is not None:
+        previous = load_document(target, relative, source_version, sig, data)
+        if previous is not None and not any(row.get("fallback") for row in previous):
             stats["reused"] += 1
             continue
         candidates, first, second, contexts = data
@@ -187,16 +213,26 @@ def build(roots, raw_cache, cache, model, revision, count, extract, log=print, *
                     raise RuntimeError("stale source evidence")
                 try:
                     row = checked(km.read_json(checkpoint), a, b, piece)
+                    if row.get("fallback"):
+                        raise ValueError("retry fallback block")
                     stats["reused_blocks"] += 1
                 except (ValueError, TypeError, KeyError):
                     log(f"semantic-denoise V3: {relative}, block {n}", flush=True)
-                    row = checked(extract(piece, a, b, context), a, b, piece)
-                    km.write_json(checkpoint, row)
-                    stats["generated_blocks"] += 1
+                    try:
+                        row = checked(extract(piece, a, b, context), a, b, piece)
+                    except ReviewUnavailable as exc:
+                        # Only a genuinely unavailable model review can degrade to V1,
+                        # never a corrupt/stale source, missing input or failed IO.
+                        row = {"keep_v2": [], "evidence": [], "invalid": 0, "fallback": True}
+                        stats["fallback_blocks"] += 1
+                        log(f"semantic-denoise V3: WARNING {relative}, block {n}: {exc}; V1 only, retry next preparation", flush=True)
+                    else:
+                        km.write_json(checkpoint, row)
+                        stats["generated_blocks"] += 1
                 rows.append(row)
             except (RuntimeError, ValueError, TypeError, KeyError) as exc:
                 stats["failed_blocks"] += 1
-                log(f"semantic-denoise V3: block failed ({type(exc).__name__})", flush=True)
+                log(f"semantic-denoise V3: {relative}, block {n} failed ({type(exc).__name__}): {exc}", flush=True)
         if len(rows) == len(pieces):
             km.write_json(km.document_file(target, relative), {"signature": sig, "version": source_version,
                           "inputs_digest": v2.fingerprint(data), "blocks": rows})
@@ -211,7 +247,7 @@ def render(documents, raw_cache, cache, model, revision, count, budget, *, hiera
                  protected_v1_facts=stats["facts"], protected_v1_included=stats["included_facts"],
                  protected_v1_names=stats["recurring_names"], protected_v1_names_included=stats["included_names"],
                  added_facts=0, included_added_facts=0, evidence_quotes=0, included_evidence_quotes=0,
-                 added_names=0, included_added_names=0, v3_invalid_rows=0)
+                 added_names=0, included_added_names=0, v3_invalid_rows=0, fallback_blocks=0, fallback_locations=[])
     stats["protected_v1_budget_limited"] = (stats["protected_v1_included"] < stats["protected_v1_facts"] or
                                              stats["protected_v1_names_included"] < stats["protected_v1_names"])
     stats["indexed_documents"] = 0
@@ -236,6 +272,9 @@ def render(documents, raw_cache, cache, model, revision, count, budget, *, hiera
             for name in [candidate["mentions"][i][0] for i in a["mentions"]] + [e for f in a["facts"] for e in f["entities"]]:
                 baseline_names[raw.key(name)].add(loc)
             stats["v3_invalid_rows"] += row["invalid"]
+            if row.get("fallback"):
+                stats["fallback_blocks"] += 1
+                stats["fallback_locations"].append(f"{loc[2]} #{n}")
             for i in row["keep_v2"]:
                 fact = b["facts"][i]
                 if (doc, raw.key(fact["statement"])) not in baseline_facts:

@@ -156,3 +156,43 @@ def test_prep_default_reuses_existing_v1_v2(tmp_path, monkeypatch):
     km.main()
     km.main()
     assert len(calls) == 1 and calls[0]["current"]["summary"] == "Anna ismerőse."
+
+
+def test_unavailable_review_preserves_v1_and_retries_only_failed_block(tmp_path):
+    root, raw_dir, cache, maps = setup_layers(tmp_path)
+    calls = []
+    def extract(piece, a, b, context):
+        calls.append(piece)
+        if len(calls) == 1:
+            raise v3.ReviewUnavailable("all_rows_invalid")
+        return v3.validate(SELECTION, a, b, piece)
+    args = ([root], raw_dir, cache, "local", "1", len, extract)
+    render_args = ([("D001", "a.txt", km.digest(SOURCE))], raw_dir, cache, "local", "1", len, 100000)
+    stats = v3.build(*args, hierarchy_cache=maps)
+    assert stats["failed_documents"] == stats["failed_blocks"] == 0
+    assert stats["fallback_blocks"] == 1
+    tail, status = v3.render(*render_args, hierarchy_cache=maps)
+    assert tail == v1.render(*render_args)[0]
+    assert status["indexed_documents"] == 1
+    assert status["fallback_blocks"] == 1 and status["fallback_locations"] == ["[D001/P03] #1"]
+    assert v3.build(*args, hierarchy_cache=maps)["generated_blocks"] == 1
+    tail, status = v3.render(*render_args, hierarchy_cache=maps)
+    assert EXTRA in tail and GAP in tail and status["fallback_blocks"] == 0
+    assert v3.build(*args, hierarchy_cache=maps)["reused"] == 1 and len(calls) == 2
+
+
+def test_bad_model_output_reports_failure_after_compact_retries():
+    calls = []
+    def handler(request):
+        calls.append(json.loads(request.content))
+        return httpx.Response(200, json={"choices": [{"finish_reason": "stop",
+            "message": {"content": "not JSON"}}]})
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        with pytest.raises(v3.ReviewUnavailable, match="invalid_json_or_schema"):
+            v3.model_entry(client, "http://mock/v1", "local", SOURCE, V1, V2, None, "low")
+    assert len(calls) == 3 and "RETRY" in calls[1]["messages"][0]["content"]
+
+
+def test_corrupt_fallback_cannot_include_unverified_selection():
+    with pytest.raises(ValueError, match="fallback"):
+        v3.checked({"keep_v2": [0], "evidence": [], "fallback": True}, V1, V2, SOURCE)

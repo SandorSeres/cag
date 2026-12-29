@@ -410,3 +410,5 @@ and why, link issues, and include the exact `curl` invocation plus response for 
   preflight-verified logical sessions, cache statistics and questions.
   `--comparison denoise` compares raw vs active denoise. Require
   source-checked quality before promoting V3 or claiming superiority.
+
+- V3 model review exhaustion is an explicit exception to fail-closed preparation: after three attempts, use only the already validated V1 baseline for that source block, marked with `fallback_blocks` and `fallback_locations`. Do not checkpoint this as a successful review; retry it on the next preparation. Corrupt/stale/missing source data, storage and other errors remain fatal. Benchmark results with fallback blocks represent degraded V3, not a fully reviewed V3.
