@@ -1,6 +1,7 @@
 """Convert CAG answer Markdown to downloadable DOCX and PDF documents."""
 from __future__ import annotations
 
+import re
 from io import BytesIO
 from html import escape
 from pathlib import Path
@@ -18,6 +19,7 @@ def render_markdown(text: str, fmt: str) -> bytes:
         raise ValueError("Unsupported export format")
     if not text.strip():
         raise ValueError("The answer is empty")
+    text = re.sub(r"(?im)^(Források:)[ \t]*\n(?=[ \t]*[-+*])", r"\1\n\n", text)
     html = markdown.markdown(text, extensions=["tables", "fenced_code", "sane_lists"])
     soup = BeautifulSoup(html, "html.parser")
     if fmt == "docx":
@@ -72,10 +74,26 @@ def _add_runs(paragraph, element: Tag) -> None:
         if isinstance(child, NavigableString):
             paragraph.add_run(str(child))
         elif isinstance(child, Tag):
+            if child.name == "a" and child.get("href"):
+                _add_hyperlink(paragraph, child)
+                continue
             run = paragraph.add_run(child.get_text())
             run.bold = child.name in ("strong", "b")
             run.italic = child.name in ("em", "i")
-            run.underline = child.name == "a"
+
+
+def _add_hyperlink(paragraph, element: Tag) -> None:
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
+    from docx.opc.constants import RELATIONSHIP_TYPE as RT
+
+    hyperlink = OxmlElement("w:hyperlink")
+    relationship = paragraph.part.relate_to(element["href"], RT.HYPERLINK, is_external=True)
+    hyperlink.set(qn("r:id"), relationship)
+    run = paragraph.add_run(element.get_text())
+    run.underline = True
+    hyperlink.append(run._r)
+    paragraph._p.append(hyperlink)
 
 
 def _pdf(soup: BeautifulSoup) -> bytes:
@@ -158,6 +176,8 @@ def _pdf_inline(element: Tag) -> str:
                 parts.append("<b>" + inner + "</b>")
             elif child.name in ("em", "i"):
                 parts.append("<i>" + inner + "</i>")
+            elif child.name == "a" and child.get("href"):
+                parts.append('<link href="' + escape(child["href"], quote=True) + '">' + inner + "</link>")
             else:
                 parts.append(inner)
     return "".join(parts)

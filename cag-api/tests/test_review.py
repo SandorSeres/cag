@@ -198,7 +198,7 @@ def test_stream_done_contains_normalized_answer_and_sources(boot, tmp_path):
     events = [json.loads(line) for line in response.text.splitlines() if line.strip()]
 
     assert "Összegzés [D001/1-3]." in events[-1]["answer"]
-    assert "Források:\n- [D001/1-3] alpha.txt — 1–3. oldal" in events[-1]["answer"]
+    assert "Források:\n\n- [D001/1-3] alpha.txt — 1–3. oldal" in events[-1]["answer"]
     assert [source["id"] for source in events[-1]["sources"]] == ["D001/1-3"]
     assert "".join(event.get("token", "") for event in events).endswith(
         "[D001/P01] [D001/P02] [D001/P03].")

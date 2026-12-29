@@ -1,6 +1,7 @@
 import sys
 from io import BytesIO
 from pathlib import Path
+from zipfile import ZipFile
 
 import pytest
 
@@ -42,3 +43,27 @@ def test_export_rejects_empty_answer(fmt):
 def test_export_rejects_unknown_format():
     with pytest.raises(ValueError):
         render_markdown("# Hello", "html")
+
+
+def test_source_list_without_blank_line_is_exported_as_list():
+    from docx import Document
+
+    document = Document(BytesIO(render_markdown(ANSWER, "docx")))
+    source_items = [paragraph for paragraph in document.paragraphs
+                    if paragraph.text.startswith("[D001]")]
+
+    assert len(source_items) == 1
+    assert source_items[0].style.name == "List Bullet"
+
+
+def test_export_contains_clickable_source_links():
+    docx = render_markdown(ANSWER, "docx")
+    pdf = render_markdown(ANSWER, "pdf")
+
+    with ZipFile(BytesIO(docx)) as archive:
+        relationships = archive.read("word/_rels/document.xml.rels").decode()
+        document_xml = archive.read("word/document.xml").decode()
+    assert "https://example.com/arany-ember.pdf" in relationships
+    assert "w:hyperlink" in document_xml
+    assert b"/URI" in pdf
+    assert b"https://example.com/arany-ember.pdf" in pdf

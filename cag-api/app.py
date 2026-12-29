@@ -350,7 +350,7 @@ def answer_with_sources(answer):
         if source.get("url"):
             label = f"[{label}]({source['url']})"
         lines.append(f"- [{source['id']}] {label}")
-    return answer.rstrip() + "\n\nForrások:\n" + "\n".join(lines), sources
+    return answer.rstrip() + "\n\nForrások:\n\n" + "\n".join(lines), sources
 
 
 def memory_answer(answer):
@@ -557,7 +557,7 @@ PREFILL_TOK_S = 1800
 # automatically sets the thinking budget to ~45% of the budget ("output cap 512
 # (answer-room auto)"), so 512 tokens leaves ~250 for the answer and the answer
 # silently truncates (finish_reason: length). They need separate budgets.
-MAX_TOKENS = int(os.environ.get("CAG_MAX_TOKENS", "4096"))
+MAX_TOKENS = int(os.environ.get("CAG_MAX_TOKENS", "8192"))
 REASONING_EFFORT = os.environ.get("CAG_REASONING_EFFORT", "").strip()
 
 # Measured server hard limit: prompt + max_tokens <= model window; requests are
@@ -731,7 +731,7 @@ def knowledge_payload():
 app = FastAPI()
 if review:
     review.install(app)
-client = httpx.AsyncClient(timeout=300)
+client = httpx.AsyncClient(timeout=1800)
 # One FIFO for both endpoints. A session is leased until its upstream stream closes.
 AVAILABLE = asyncio.Queue(maxsize=CAG_CONCURRENCY)
 for index in range(CAG_CONCURRENCY):

@@ -7,7 +7,7 @@ cd "$(dirname "$(readlink -f "$0")")"
 LLM_URL=${LLM_URL:-http://localhost:8013}
 CAG_PORT=${CAG_PORT:-8091}
 
-export CAG_SHARED_SESSIONS=0
+export CAG_SHARED_SESSIONS=${CAG_SHARED_SESSIONS:-2}
 if (( $# )); then
     if [[ $1 != --shared || $# -gt 2 || ! ${2-1} =~ ^[1-4]$ ]]; then
         echo "Használat: ./start.sh [--shared [1-4]]" >&2
@@ -70,7 +70,7 @@ elif k["too_large"]:
           f"csökkentsd a knowledge/ konyvtarat.")
 PY
         echo
-        echo "Kesz. Kerdes (CAG_MAX_TOKENS=${CAG_MAX_TOKENS:-4096}, CAG_REASONING_EFFORT=${CAG_REASONING_EFFORT:-low}, CAG_CONCURRENCY=${CAG_CONCURRENCY:-2}):"
+        echo "Kesz. Kerdes (CAG_MAX_TOKENS=${CAG_MAX_TOKENS:-8192}, CAG_REASONING_EFFORT=${CAG_REASONING_EFFORT:-low}, CAG_CONCURRENCY=${CAG_CONCURRENCY:-2}):"
         echo "  curl -s localhost:$CAG_PORT/ask -H 'content-type: application/json' -d '{\"question\":\"...\"}'"
         echo "Leállítás: ./stop.sh   Naplók: ./logs.sh"
         exit 0
