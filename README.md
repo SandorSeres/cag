@@ -737,11 +737,11 @@ ez nem általános pontossági mérőszám. A téves következtetések nem szűn
 meg. Egyetlen korpuszon és modellen mértünk; a csak szemantikus módot még
 nem mértük Sparkon.
 
-## Szemantikus zajszűrés (kísérleti feature ág)
+## Szemantikus zajszűrés (V3 alapértelmezés)
 
 Az alábbi V2-mechanizmusra épül a szakasz végén leírt, alapértelmezett V3.
 
-A `feature/semantic-denoise` ág a meglévő kapcsolati térkép után egy második,
+A szemantikus zajszűrés a meglévő kapcsolati térkép után egy második,
 offline forrásalapú felülvizsgálati lépést ad. A cél **nem a tömörítés**, hanem
 a szemantikailag hasznos, kevésbé zajos navigáció. A nyers gráfszerű jelöltek
 helyett természetes nyelvű állításjelöltek kerülnek a prefixbe. A nyers réteg
@@ -801,13 +801,13 @@ nem kerül melléjük, mert az visszahozná az elvetett zajt.
 ```bash
 cd /Data/containers/cag
 git fetch origin
-git switch feature/semantic-denoise
-git pull --ff-only origin feature/semantic-denoise
+git switch master
+git pull --ff-only origin master
 CAG_KNOWLEDGE_MAP=1 CAG_RELATION_MAP=1 CAG_SEMANTIC_DENOISE=1 ./start.sh
 curl -s localhost:8091/knowledge | python3 -m json.tool
 ```
 
-A feature ágon a zajszűrés alapból bekapcsolt, ha a kapcsolati réteg aktív.
+A zajszűrés alapból bekapcsolt, ha a kapcsolati réteg aktív.
 A verzió alapból V3; az előző változatok külön is kiválaszthatók.
 A `CAG_SEMANTIC_DENOISE=0 ./start.sh` visszaállítja a nyers kapcsolati
 prefixet a checkpointok törlése nélkül. Ha `CAG_RELATION_MAP=0`, a
@@ -860,8 +860,7 @@ A promptban lévő állításjelölteket és a checkpointokban tárolt szó szer
 bizonyítékokat ellenőrizd az eredeti forrásokkal. Külön mérd a hibás
 állításokat, a helyesen megtartott fontos információkat, a tévesen
 eldobott információkat, a névfeloldást és a távoli források megtalálását.
-A kisebb rétegméret önmagában nem siker. A módosított, hierarchiát is használó feature tényleges minősége
-és futásideje még nincs Sparkon validálva.
+A kisebb rétegméret önmagában nem siker. A V2/V3 összehasonlító Spark-mérés eredménye lent olvasható.
 
 
 ### V3 – információmegőrző szemantikus desztilláció (alapértelmezett)
@@ -1021,5 +1020,54 @@ prefixszel. Két logikai session, váltott sorrend, előmelegítés és
 cache-hit preflight marad. A fizikai slotot csak a backend logja
 igazolja. A döntéshez külön ellenőrizni kell a források alapján a
 helyes azonosságot, távoli összefüggést és a hamis állításokat,
-valamint a V1-megőrzést és a cache-hit arányt. A V3 tényleges
-válaszminőségéről csak Sparkos mérés után lehet dönteni.
+valamint a V1-megőrzést és a cache-hit arányt. A V3 általános szemantikai fölénye nem bizonyított; a következő validálásnak más dokumentumtípusokra is ki kell terjednie.
+
+
+### V3 validálás DGX Sparkon (2026-12-29)
+
+Három irodalmi mű, kb. 500 195 becsült alap-token, 92 blokk,
+1 048 576 tokenes modellablak, `shared-local`, `reasoning_effort=low`,
+4096 generálási token. A `denoise-v3` A/B benchmark kilenc kérdést
+háromszor ismételt meg mindkét változaton (27+27 mérés).
+Minden LLM-teszt érvényes, a cache-előellenőrzés sikeres, a V3-ban
+nincs fallback és minden V1-állítás belefért.
+
+| Mért mutató | V2 | V3 |
+|---|---:|---:|
+| Érvényes LLM-tesztek | 27 | 27 |
+| Medián teljes válaszidő | 37,30 s | 37,72 s |
+| Medián TTFT | 1,272 s | 1,318 s |
+| Medián első válaszszöveg ideje | 21,32 s | 21,27 s |
+| Medián cache-hit | 99,945% | 99,946% |
+| Medián nem cache-elt bemeneti token | 301 | 301 |
+| Csonka válasz / hiba | 0 / 0 | 0 / 0 |
+| Szemantikus réteg (becsült token) | 17 267 | 29 061 |
+| Teljes becsült prefix (token) | 535 086 | 546 880 |
+
+A V3 szemantikus réteg mérete 68,3%-kal nőtt a V2-höz képest,
+miközben a teljes prefix csak 2,2%-kal, a medián teljes válaszidő
+pedig 1,1%-kal nőtt ebben a mérésben. A V3 megőrizte mind a 157 V1
+állításjelöltet és 92 visszatérő V1 névalakot; 78 új állításjelöltet,
+75 szó szerinti forrásrészletet és 35 névkiegészítést tartalmaz.
+A renderelt 235 állítássor szövege között nem volt egzakt ismétlés,
+de szemantikai átfedés maradt.
+
+A manuális részszempontú válaszellenőrzés eredménye:
+
+| Ellenőrzött részszempont | V2 | V3 |
+|---|---:|---:|
+| Dirmák Éva / Evila / Evelina azonossága | 3/3 | 3/3 |
+| Félix kapcsolatának helyes névazonosítása | 1/3 | 3/3 |
+| Szajna-parti jelenet és visszatérés egyértelmű összekapcsolása | 2/3 | 1/3 |
+| Cinna felismerése a kaftány viselőjeként | 3/3 | 3/3 |
+| Hamis művek közötti szereplőazonosság elutasítása | 3/3 | 3/3 |
+| Nem létező találkozás elutasítása | 3/3 | 3/3 |
+
+Ezek nem teljes körű, minden állítást és hivatkozást auditáló
+pontossági pontszámok. Mindkét változat tévedhet, különösen a
+regényzárlat értelmezésében. Az eredmény a V3 információmegőrző
+architektúráját és a meleg KV-cache hatékonyságát támasztja alá,
+nem bizonyítja a V3 általános minőségi fölényét. A V3 a további
+üzleti dokumentumokon végzendő tesztek kiinduló, alapértelmezett
+változata; a V1, V2, nyers kapcsolati és hierarchia nélküli
+konfigurációk továbbra is rendelkezésre állnak.
