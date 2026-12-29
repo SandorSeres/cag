@@ -246,11 +246,15 @@ módosítását a `docker compose restart` önmagában nem érvényesíti.
 
 ### Megosztott Basalt több alkalmazáshoz
 
-`./start.sh` továbbra is az eddigi módon indul. Alapból nincs munkamenet-fejléc,
-a Compose két párhuzamos kérést enged át. A `CAG_CONCURRENCY` ezt felülírhatja.
+`./start.sh` alapértelmezésben `CAG_SHARED_SESSIONS=2` értéket állít be, ezért két
+előmelegített, külön `x-session-id` munkamenetet használ. A `CAG_SHARED_SESSIONS=0 ./start.sh`
+paranccsal visszakapcsolható a megosztott mód nélküli működés; ilyenkor nincs automatikus
+munkamenet-fejléc, és a `CAG_CONCURRENCY` határozza meg a párhuzamos kéréseket. A Compose
+közvetlen indításának alapértelmezése szintén 2 megosztott munkamenet.
 
 | Indítás | Előmelegített Basalt-munkamenetek | Egyidejű CAG-kérések felső határa |
 | --- | --- | --- |
+| `./start.sh` | 2 | 2 |
 | `./start.sh --shared` | 1 | 1 |
 | `./start.sh --shared 2` | 2 | 2 |
 | `./start.sh --shared 3` | 3 | 3 |
@@ -282,15 +286,15 @@ Mindegyik a `docker-compose.yml`-ben van, és a shellből felülírható:
 | Változó | Default | Miért kell |
 | --- | --- | --- |
 | `KNOWLEDGE_MAX_TOKENS` | automatikus | üresen a soft korlát a hard ablak 75%-a; értéket adva annak opcionális felső határaként működik |
-| `CAG_MAX_TOKENS` | `4096` | válasz+gondolkodás közös kerete |
+| `CAG_MAX_TOKENS` | `8192` | válasz+gondolkodás közös kerete |
 | `CAG_KNOWLEDGE_MAP` | `1` | `0`: a hierarchikus térkép előállítása és beillesztése kikapcsolva |
 | `CAG_RELATION_MAP` | `1` | `0`: a szemantikus kapcsolati térkép előállítása és beillesztése kikapcsolva |
 | `CAG_RELATION_MAX_TOKENS` | `20000` | a kapcsolati térkép további felső korlátja |
 | `CAG_MAP_MAX_TOKENS` | `20000` | a térkép további felső korlátja |
 | `CAG_MAP_REVISION` | `1` | mindkét térkép revíziója; növeld, ha az azonos néven kiszolgált modell változik |
-| `CAG_SHARED_SESSIONS` | `0` | A start.sh állítja be. Közvetlen Compose-indításkor 1–4 kapcsolja be a megosztott módot. |
+| `CAG_SHARED_SESSIONS` | `2` (Compose és `start.sh`; közvetlen app `0`) | `0` kikapcsolja a megosztott módot; `1–4` előmelegített munkamenetet és ezzel együtt a párhuzamosságot állítja be |
 | `CAG_SESSION_AFFINITY` | `false` | `true` esetén közös `x-session-id` fejléc a modellhívásokon |
-| `CAG_CONCURRENCY` | `2` (Compose) | a CAG párhuzamos LLM-kéréseinek száma; a modell `MAX_SEQS` értékét nem lépheti túl |
+| `CAG_CONCURRENCY` | `2` (Compose; közvetlen app `1`) | megosztott módban a `CAG_SHARED_SESSIONS` felülírja; `0` esetén ez a párhuzamossági korlát |
 | `CAG_REASONING_EFFORT` | `low` | szerver/model-specifikus érték; a shellben felülírható, `none` = mező kihagyva |
 | `CAG_PORT` | `8091` | host port (a `8080`-at az open-webui foglalja) |
 | `LLM_URL` | `:8013` | az OpenAI-kompatibilis szerver |

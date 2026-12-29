@@ -74,7 +74,7 @@ therefore starts with an empty corpus and `/ask` answers from nothing until some
 - `LLM_MODEL` — served model id, defaults to `shared-local`.
 - `CAG_PORT` — host port for the gateway, default `8091`. Port 8080 is taken by open-webui.
   `VLLM_URL` is the old variable name and is no longer read.
-- `CAG_MAX_TOKENS` — the completion budget, default `4096`. The server pays thinking *and*
+- `CAG_MAX_TOKENS` — the completion budget, default `8192`. The server pays thinking *and*
   answer out of this one budget (`thinking budget ... (answer-room auto)`), so a small value
   silently truncates answers.
   It also sets the corpus ceiling: the server rejects any request where prompt plus
@@ -87,15 +87,21 @@ therefore starts with an empty corpus and `/ask` answers from nothing until some
   restored prefix cache reuse. Keep affinity off unless a comparison on the target
   engine shows a benefit. Use the same corpus and different questions after warmup
   in both runs. Compare cached prompt tokens and time to first token.
+- `CAG_SHARED_SESSIONS` — the number of pre-warmed, per-slot upstream sessions. Direct
+  application runs default to `0`; Compose and `start.sh` default to `2`. A nonzero value
+  also determines the gateway concurrency and uses fixed per-slot session headers.
+  Set it to `0` to use the ordinary `CAG_SESSION_AFFINITY` behavior instead.
 - `CAG_CONCURRENCY` — maximum concurrent LLM requests made by this gateway. Direct runs default
-  to `1`; Compose defaults to `2`. The model server must independently allow at least the same
-  number of sequences (`MAX_SEQS` in `nemo-spark/compose.yaml`). Raising either setting requires
-  enough GPU/KV-cache memory and a load/OOM test; do not raise it blindly on the shared server.
+  to `1`; Compose defaults to `2`. When `CAG_SHARED_SESSIONS` is nonzero, it overrides this
+  setting. The model server must independently allow at least the same number of sequences
+  (`MAX_SEQS` in `nemo-spark/compose.yaml`). Raising either setting requires enough GPU/KV-cache
+  memory and a load/OOM test; do not raise it blindly on the shared server.
 - `LLM_CONTEXT_TOKENS` — overrides the model window. Leave it unset: the gateway first reads
   `/health` `max_context`, then falls back to `/v1/models` `max_model_len` for servers whose
   health response is empty.
-- `CAG_REASONING_EFFORT` — optional, with no Compose default. The value is passed through to the
-  server/model unchanged (empty or `none` omits the field), because accepted values differ between
+- `CAG_REASONING_EFFORT` — optional; Compose defaults to `low`, while direct application runs
+  omit it unless set. The value is passed through to the server/model unchanged (empty or `none`
+  omits the field), because accepted values differ between
   servers/models, for example `xHigh`. The following is a historical measurement from an earlier
   server; current models may accept different values and have different defaults:
 
