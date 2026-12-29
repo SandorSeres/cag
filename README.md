@@ -902,6 +902,76 @@ generál egy harmadik szabad szöveges összefoglalót. Az offline munkafolyamat
    Új tudásbázison mindhárom offline menet szükséges. A részleges
    vagy elavult eredmény nem kerül a gateway prefixébe.
 
+#### 1. Offline tudásbázis-előkészítés
+
+```mermaid
+flowchart TD
+    S["Eredeti dokumentumok"]
+    S --> H["Hierarchikus tudástérkép (opcionális)"]
+    S --> R["Nyers kapcsolati térkép"]
+    S --> V1["V1: forrásalapú felülvizsgálat"]
+    R --> V1
+    S --> V2["V2: hierarchiához igazított felülvizsgálat"]
+    R --> V2
+    H -. "Navigációs támpont" .-> V2
+    V1 --> V3["V3: információmegőrző desztilláció"]
+    V2 --> V3
+    S --> V3
+    H -. "Navigációs támpont" .-> V3
+    V3 --> C["V3 checkpointok"]
+```
+
+A hierarchikus térkép és a nyers kapcsolati térkép az eredeti
+dokumentumokból épül. A V1/V2/V3 offline modellhívások eredményei
+tartós checkpointok; változatlan bemenetnél újrafelhasználhatók.
+A dokumentumkatalógust a gateway determinisztikusan állítja össze,
+nem a modell generálja.
+
+#### 2. A végleges system prompt és a kérdés
+
+A gateway indításkor a következő sorrendben állítja össze a prefixet
+(alapértelmezett V3, bekapcsolt hierarchia):
+
+```text
+┌───────────────────────────────────────────────┐
+│ Rendszerutasítások                            │
+├───────────────────────────────────────────────┤
+│ Navigációs témajegyzék (hierarchikus core)     │
+├───────────────────────────────────────────────┤
+│ Teljes eredeti tudásanyag                     │
+│ (például ~500 195 token a három könyvnél)       │
+├───────────────────────────────────────────────┤
+│ Dokumentumkatalógus (hiteles metaadat)         │
+├───────────────────────────────────────────────┤
+│ Emberi jóváhagyású ismeretek (ha vannak)        │
+├───────────────────────────────────────────────┤
+│ Hierarchikus tudástérkép (részletek)            │
+├───────────────────────────────────────────────┤
+│ V3 szemantikus zajszűrt tudásréteg             │
+│   • védett V1 névalakok és állításjelöltek     │
+│   • kiválasztott V2 kiegészítések              │
+│   • eredeti forrásrészletek                    │
+│   • kiegészítő névhivatkozások                 │
+└───────────────────────────────────────────────┘
+         ÁLLANDÓ, CACHE-ELHETŐ SYSTEM PREFIX
+═════════════════════════════════════════════════
+         Kérésfüggő rész (pl. kérdés, előzmény)
+                         ↓
+              Egyetlen LLM-hívás*
+```
+
+\* A tisztán katalógusjellegű kérdésekre a gateway modellhívás nélkül
+is válaszolhat. Az illusztráció nem méretarányos.
+
+A V1 és V2 nem kerül teljes egészében, külön rétegként a modell
+kontextusába. Csak a V3 egyesített, tokenkeretbe illesztett eredménye
+kerül a szemantikus rétegbe; a nyers kapcsolati térkép kimarad.
+A navigációs rétegek nem hiteles források: az eredeti dokumentumok
+és a jóváhagyási szabályok az irányadók. A gateway a fix prefixből
+dolgozik; normál kérdésnél nincs újabb desztilláció, retrieval vagy
+többlépcsős LLM-hívás. A KV-cache tényleges újrafelhasználását
+a backend mérései igazolják.
+
 A `/knowledge` végponton olvasható a `semantic_denoise.version`,
 a `protected_v1_facts` és `protected_v1_included`, illetve a
 `protected_v1_names` és `protected_v1_names_included`. Ezek egyezése
