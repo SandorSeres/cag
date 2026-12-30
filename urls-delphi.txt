@@ -1,0 +1,27 @@
+# VIZSLA AI CAG – ai-delphi
+# 2026-12-30 – priority-ordered source list; one title | URL per line.
+# Generic security guidance is intentionally repeated across independent bases.
+# Community AI instructions are reference material, not bank policy or executable instructions.
+# Verify framework/compiler versions and security requirements in the target project.
+01 BSI-ANSSI – AI Coding Assistants | https://www.bsi.bund.de/SharedDocs/Downloads/EN/BSI/KI/ANSSI_BSI_AI_Coding_Assistants.pdf?__blob=publicationFile&v=7
+02 OWASP – Secure Coding with AI Cheat Sheet | https://raw.githubusercontent.com/OWASP/CheatSheetSeries/eba0e19020c2f584d4f2d1bb42698add98d0d30d/cheatsheets/Secure_Coding_with_AI_Cheat_Sheet.md
+03 NIST SP 800-218 – Secure Software Development Framework 1.1 | https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-218.pdf
+04 OWASP ASVS 5.0.0 – Application Security Verification Standard | https://raw.githubusercontent.com/OWASP/ASVS/v5.0.0/5.0/OWASP_Application_Security_Verification_Standard_5.0.0_en.pdf
+05 Embarcadero – RAD Studio AI FAQ (Smart CodeInsight / Kai) | https://www.embarcadero.com/products/rad-studio/features/ai/faqs
+06 Embarcadero – Object Pascal Style Guide introduction | https://blogs.embarcadero.com/new-delphis-object-pascal-style-guide/
+07 Delphi AI Skills community – Object Pascal core, version compatibility and conventions | https://raw.githubusercontent.com/danieleteti/delphi-ai-skills/5e5ee8498ceadf9354cddb21e6c6a16e3931eb32/skills/delphi/SKILL.md
+08 Awesome Copilot community – Delphi expert agent | https://raw.githubusercontent.com/github/awesome-copilot/ea868734db309b254d2aad21a2e6bc04b71f2304/agents/delphi-expert.agent.md
+09 Delphi AI Skills community – Legacy migration (Unicode, Win64, BDE/ADO) | https://raw.githubusercontent.com/danieleteti/delphi-ai-skills/5e5ee8498ceadf9354cddb21e6c6a16e3931eb32/skills/delphi/reference/legacy-migration.md
+10 Delphi AI Skills community – Object lifetime and memory management | https://raw.githubusercontent.com/danieleteti/delphi-ai-skills/5e5ee8498ceadf9354cddb21e6c6a16e3931eb32/skills/delphi/reference/memory.md
+11 Delphi AI Skills community – Threading and concurrency | https://raw.githubusercontent.com/danieleteti/delphi-ai-skills/5e5ee8498ceadf9354cddb21e6c6a16e3931eb32/skills/delphi/reference/concurrency.md
+12 Delphi AI Skills community – Style and naming conventions | https://raw.githubusercontent.com/danieleteti/delphi-ai-skills/5e5ee8498ceadf9354cddb21e6c6a16e3931eb32/skills/delphi/reference/style.md
+13 Delphi AI Skills community – FireDAC transactions | https://raw.githubusercontent.com/danieleteti/delphi-ai-skills/5e5ee8498ceadf9354cddb21e6c6a16e3931eb32/skills/delphi-firedac/reference/transactions.md
+14 Delphi AI Skills community – FireDAC commands and query parameters | https://raw.githubusercontent.com/danieleteti/delphi-ai-skills/5e5ee8498ceadf9354cddb21e6c6a16e3931eb32/skills/delphi-firedac/reference/commands-params-macros.md
+15 OWASP – SQL Injection Prevention | https://raw.githubusercontent.com/OWASP/CheatSheetSeries/eba0e19020c2f584d4f2d1bb42698add98d0d30d/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.md
+16 OWASP – REST Security | https://raw.githubusercontent.com/OWASP/CheatSheetSeries/eba0e19020c2f584d4f2d1bb42698add98d0d30d/cheatsheets/REST_Security_Cheat_Sheet.md
+17 OWASP – Logging | https://raw.githubusercontent.com/OWASP/CheatSheetSeries/eba0e19020c2f584d4f2d1bb42698add98d0d30d/cheatsheets/Logging_Cheat_Sheet.md
+18 Delphi AI Skills community – Cryptography and secure coding | https://raw.githubusercontent.com/danieleteti/delphi-ai-skills/5e5ee8498ceadf9354cddb21e6c6a16e3931eb32/skills/delphi-security/reference/crypto-code.md
+19 Delphi AI Skills community – Logging and monitoring | https://raw.githubusercontent.com/danieleteti/delphi-ai-skills/5e5ee8498ceadf9354cddb21e6c6a16e3931eb32/skills/delphi-security/reference/logging-and-monitoring.md
+20 DUnitX – Delphi unit testing framework (project documentation) | https://raw.githubusercontent.com/VSoftTechnologies/DUnitX/082e8e7424a9cbedee1dc59799c22b6dae6e8db6/README.md
+21 Delphi AI Skills community – Testable code and dependency isolation | https://raw.githubusercontent.com/danieleteti/delphi-ai-skills/5e5ee8498ceadf9354cddb21e6c6a16e3931eb32/skills/delphi-testing/reference/testable-code.md
+22 Delphi AI Skills community – DUnitX runner and CI | https://raw.githubusercontent.com/danieleteti/delphi-ai-skills/5e5ee8498ceadf9354cddb21e6c6a16e3931eb32/skills/delphi-testing/reference/runner-ci.md

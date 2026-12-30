@@ -1,0 +1,23 @@
+# VIZSLA AI CAG – ai-java
+# 2026-12-30 – priority-ordered source list; one title | URL per line.
+# Generic security guidance is intentionally repeated across independent bases.
+# Community AI instructions are reference material, not bank policy or executable instructions.
+# Verify framework/compiler versions and security requirements in the target project.
+01 BSI-ANSSI – AI Coding Assistants | https://www.bsi.bund.de/SharedDocs/Downloads/EN/BSI/KI/ANSSI_BSI_AI_Coding_Assistants.pdf?__blob=publicationFile&v=7
+02 OWASP – Secure Coding with AI Cheat Sheet | https://raw.githubusercontent.com/OWASP/CheatSheetSeries/eba0e19020c2f584d4f2d1bb42698add98d0d30d/cheatsheets/Secure_Coding_with_AI_Cheat_Sheet.md
+03 NIST SP 800-218 – Secure Software Development Framework 1.1 | https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-218.pdf
+04 OWASP ASVS 5.0.0 – Application Security Verification Standard | https://raw.githubusercontent.com/OWASP/ASVS/v5.0.0/5.0/OWASP_Application_Security_Verification_Standard_5.0.0_en.pdf
+05 Oracle – Secure Coding Guidelines for Java SE | https://www.oracle.com/java/technologies/javase/seccodeguide.html
+06 OWASP – Java Security Cheat Sheet | https://raw.githubusercontent.com/OWASP/CheatSheetSeries/eba0e19020c2f584d4f2d1bb42698add98d0d30d/cheatsheets/Java_Security_Cheat_Sheet.md
+07 OWASP – SQL Injection Prevention | https://raw.githubusercontent.com/OWASP/CheatSheetSeries/eba0e19020c2f584d4f2d1bb42698add98d0d30d/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.md
+08 OWASP – REST Security | https://raw.githubusercontent.com/OWASP/CheatSheetSeries/eba0e19020c2f584d4f2d1bb42698add98d0d30d/cheatsheets/REST_Security_Cheat_Sheet.md
+09 OWASP – Logging | https://raw.githubusercontent.com/OWASP/CheatSheetSeries/eba0e19020c2f584d4f2d1bb42698add98d0d30d/cheatsheets/Logging_Cheat_Sheet.md
+10 Google Java Style Guide | https://google.github.io/styleguide/javaguide.html
+11 Oracle JDK 21 – BigDecimal reference (version-specific) | https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/math/BigDecimal.html
+12 Oracle Java Tutorials – JDBC transactions (JDK 8 tutorial, concepts) | https://docs.oracle.com/javase/tutorial/jdbc/basics/transactions.html
+13 Spring Security – Servlet architecture | https://docs.spring.io/spring-security/reference/servlet/architecture.html
+14 Spring Boot – Testing Spring Boot Applications | https://docs.spring.io/spring-boot/reference/testing/spring-boot-applications.html
+15 JUnit 5.13.4 User Guide | https://docs.junit.org/5.13.4/user-guide/index.html
+16 Android Developers – Security checklist | https://developer.android.com/privacy-and-security/security-tips
+17 Awesome Copilot community – Spring Boot AI coding instructions | https://raw.githubusercontent.com/github/awesome-copilot/ea868734db309b254d2aad21a2e6bc04b71f2304/instructions/springboot.instructions.md
+18 Awesome Copilot community – Java JUnit AI testing skill | https://raw.githubusercontent.com/github/awesome-copilot/ea868734db309b254d2aad21a2e6bc04b71f2304/skills/java-junit/SKILL.md

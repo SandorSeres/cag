@@ -87,6 +87,20 @@ assisted Java development és AI assisted Delphi development bázisokat definiá
 A Java- és Delphi-mappák kezdetben üresek: töltsd fel őket `.md` vagy `.txt`
 fájlokkal, mielőtt elindítod a konfigurációt.
 
+A repóban a két letöltési lista is készen áll, fontossági sorrendben:
+
+- `urls-java.txt` – 18 forrás: AI-támogatott fejlesztés, Java SE biztonság,
+  banki számítások és tranzakciók, Spring, JUnit, Android.
+- `urls-delphi.txt` – 22 forrás: AI-támogatott fejlesztés, Object Pascal,
+  régi Borland/Delphi kód korszerűsítése, FireDAC, memóriakezelés, biztonság, DUnitX.
+
+A két önálló prefixben szándékosan ismétlődnek az alapvető AI- és
+biztonsági irányelvek. A közösségi AI-skill dokumentumok tájékoztató jellegűek,
+nem helyettesítik a bank jóváhagyott szabályait vagy a konkrét fordítóverzió
+ellenőrzését. A GitHubos Markdown-források commitra rögzítettek.
+A docwiki közvetlen letöltését a korábbi 403-as tapasztalat miatt nem tesszük
+kötelezővé; a tényleges letölthetőséget és tokenméretet a Sparkon kell ellenőrizni.
+
 URL-listából a `fetch-sources.sh` is betöltheti őket; a `knowledge-bases.json`
 alapértelmezetten beolvasásra kerül:
 
@@ -95,14 +109,21 @@ alapértelmezetten beolvasásra kerül:
 ./fetch-sources.sh --knowledge-base ai-delphi --restart urls-delphi.txt
 ```
 
-Ha csak egy indítást szeretnél, használd mindkét parancsnál a `--no-restart` opciót,
-majd a konfiguráció exportálása után futtasd a `./start.sh`-t.
+Első betöltéskor ajánlott egyetlen újraindítás a két letöltés után.
+A `--no-restart` inkrementális mód nem törli a meglévő default bázist, és
+újra futtatható: csak a még nem létező forrásokat tölti le.
 
 ```bash
-export CAG_KNOWLEDGE_BASES="$(cat knowledge-bases.json)"
-export CAG_SHARED_SESSIONS=4
-./start.sh
+./fetch-sources.sh --knowledge-base ai-java --no-restart urls-java.txt &&
+./fetch-sources.sh --knowledge-base ai-delphi --no-restart urls-delphi.txt &&
+export CAG_KNOWLEDGE_BASES="$(cat knowledge-bases.json)" &&
+CAG_SHARED_SESSIONS=4 ./start.sh
 ```
+
+A modellkiszolgálónak négy párhuzamos munkamenetet kell támogatnia. Három
+bázis esetén négy slottal nem garantálható mindhárom bázis két-két KV-cache-ének
+folyamatos rezidenciája. A `CAG_KNOWLEDGE_BASES` exportálását új shellben
+meg kell ismételni.
 
 Az első bázis az eddigi `default` azonosítóval marad meg, így a meglévő API-
 hívások és linkek továbbra is működnek. A másik kettő azonosítója `ai-java`
