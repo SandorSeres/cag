@@ -105,6 +105,7 @@ URL-listából a `fetch-sources.sh` is betöltheti őket; a `knowledge-bases.jso
 alapértelmezetten beolvasásra kerül:
 
 ```bash
+export CAG_KNOWLEDGE_BASES="$(cat knowledge-bases.json)"
 ./fetch-sources.sh --knowledge-base ai-java --restart urls-java.txt
 ./fetch-sources.sh --knowledge-base ai-delphi --restart urls-delphi.txt
 ```
@@ -114,9 +115,9 @@ A `--no-restart` inkrementális mód nem törli a meglévő default bázist, és
 újra futtatható: csak a még nem létező forrásokat tölti le.
 
 ```bash
+export CAG_KNOWLEDGE_BASES="$(cat knowledge-bases.json)"
 ./fetch-sources.sh --knowledge-base ai-java --no-restart urls-java.txt &&
 ./fetch-sources.sh --knowledge-base ai-delphi --no-restart urls-delphi.txt &&
-export CAG_KNOWLEDGE_BASES="$(cat knowledge-bases.json)" &&
 CAG_SHARED_SESSIONS=4 ./start.sh
 ```
 
@@ -148,6 +149,9 @@ az eredetit a `pdf-archive/` mappába helyezi. A `--knowledge-base ID` választ�
 letöltéskor a kiválasztott bázis mappájába kerül a konvertált `.txt`, az eredeti PDF
 pedig a `knowledge-<bázis>-archive/` mellékmappába. A `--no-restart` nem indítja újra
 a CAG-ot, de a nem default bázis PDF-jét már letölti és konvertálja.
+Az URL-lista külön fájlleíróról olvasódik; a PDF-konvertáló nem kapja meg
+bemenetként, így a letöltés háttérben (`nohup`) is végigfut a listán.
+A végén ellenőrizd a letöltött + kihagyott + hibás sorok számát.
 
 Ha egy új bázis nem jelenik meg:
 

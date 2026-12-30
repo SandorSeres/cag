@@ -438,18 +438,20 @@ convert_kb_pdf() {
         return 1
     fi
     echo "=> PDF-konverzió [$selected_kb]: $relative_path"
-    (cd "$ROOT_DIR" && docker compose run --rm --no-deps \
+    # Compose must not inherit the source-list stream in unattended runs.
+    (cd "$ROOT_DIR" && docker compose run --rm --no-deps -T \
         -e PDF_IN="/merge/$selected_kb_root" \
         -e TXT_OUT="/merge/$selected_kb_root" \
         -e PDF_ARCHIVE="/merge/$selected_kb_root-archive" \
-        pdf-prep)
+        pdf-prep </dev/null 3<&-)
 }
 
 downloaded=0
 skipped=0
 failed=0
 
-while IFS= read -r line || [[ -n "$line" ]]; do
+# Read the URL list on its own descriptor; child commands may consume stdin.
+while IFS= read -r -u 3 line || [[ -n "$line" ]]; do
     line=${line%$'\r'}
     source_line=${line#"${line%%[![:space:]]*}"}
     source_line=${source_line%"${source_line##*[![:space:]]}"}
@@ -598,7 +600,7 @@ while IFS= read -r line || [[ -n "$line" ]]; do
         echo "OK $url -> $filename"
     fi
     ((downloaded += 1))
-done < "$url_list"
+done 3< "$url_list"
 
 echo "Kész: $downloaded letöltve/konvertálva, $skipped kihagyva, $failed hibás."
 
