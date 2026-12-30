@@ -9,6 +9,11 @@ knowledge-txt/
 knowledge-all/
 pdf-archive/
 
+# Additional knowledge bases keep only their .gitkeep placeholders; downloaded
+# sources, converted text and PDF archives remain local to each contributor.
+knowledge-*/**
+!knowledge-*/.gitkeep
+
 # Model cache left over from the previous vLLM version; CAG no longer uses it.
 hf-cache/
 

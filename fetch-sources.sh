@@ -5,6 +5,9 @@ ROOT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 KNOWLEDGE_DIR=${FETCH_KNOWLEDGE_DIR:-$ROOT_DIR/knowledge}
 TXT_DIR=${FETCH_TXT_DIR:-$ROOT_DIR/knowledge-txt}
 PDF_ARCHIVE_DIR=${FETCH_PDF_ARCHIVE_DIR:-$ROOT_DIR/pdf-archive}
+KB_CONFIG=${FETCH_KB_CONFIG:-$ROOT_DIR/knowledge-bases.json}
+selected_kb=""
+selected_kb_root=""
 
 usage() {
     cat <<'EOF'
@@ -15,11 +18,14 @@ A URL végén lévő `[8]`-szerű lábjegyzet-jelöléseket eltávolítja.
 Alapértelmezett mód: inkrementális, meglévő fájlokat nem ír felül.
 
   --incremental   Csak a még nem létező forrásokat tölti le (alapértelmezett).
-  --fresh         Törli a knowledge/, knowledge-txt/ és pdf-archive/ tartalmát,
+  --fresh         Törli a kiválasztott bázis forrás-, TXT- és archive-mappáit,
                   majd az URL-listából újra mindent letölt.
   --yes           A --fresh megerősítését kihagyja automatizáláshoz.
   --restart       Építés nélkül újraindítja a CAG-ot az új tudásbázissal.
   --no-restart    Csak letölt és konvertál, a konténert nem indítja újra.
+  --knowledge-base ID
+                  A forrásokat a megadott tudásbázis mappájába tölti.
+                  A config a knowledge-bases.json vagy CAG_KNOWLEDGE_BASES.
   -h, --help      Ezt a súgót mutatja.
 
 PDF, TXT, MD, HTML és HTM forrásokat támogat. A HTML-ből UTF-8 TXT készül.
@@ -48,6 +54,14 @@ while [[ $# -gt 0 ]]; do
             ;;
         --no-restart)
             restart=false
+            ;;
+        --knowledge-base|--kb)
+            if [[ $# -lt 2 ]]; then
+                echo "HIBA: a --knowledge-base opcióhoz ID kell." >&2
+                exit 2
+            fi
+            selected_kb=$2
+            shift
             ;;
         -h|--help)
             usage
@@ -90,11 +104,59 @@ if [[ "$restart" == true ]] && ! command -v docker >/dev/null 2>&1; then
     exit 1
 fi
 
+if [[ -n "$selected_kb" && -z "${CAG_KNOWLEDGE_BASES:-}" && -f "$KB_CONFIG" ]]; then
+    export CAG_KNOWLEDGE_BASES="$(cat "$KB_CONFIG")"
+fi
+
+if [[ -n "$selected_kb" && "$selected_kb" != default ]]; then
+    if [[ ! -f "$KB_CONFIG" && -z "${CAG_KNOWLEDGE_BASES:-}" ]]; then
+        echo "HIBA: a knowledge-bases.json nem található, pedig --knowledge-base meg lett adva." >&2
+        exit 2
+    fi
+    kb_root=$(python3 - "$selected_kb" "$KB_CONFIG" <<'PY'
+import json
+import os
+import sys
+from pathlib import Path
+
+kb_id, config_path = sys.argv[1:]
+try:
+    raw = os.environ.get("CAG_KNOWLEDGE_BASES", "").strip()
+    if raw:
+        config = json.loads(raw)
+    else:
+        config = json.loads(Path(config_path).read_text(encoding="utf-8"))
+    if not isinstance(config, list):
+        raise ValueError("a konfiguráció nem JSON lista")
+    spec = next((item for item in config if isinstance(item, dict) and item.get("id") == kb_id), None)
+    if spec is None:
+        raise ValueError(f"ismeretlen tudásbázis: {kb_id}")
+    knowledge_dir = spec.get("knowledge_dir", "")
+    prefix = "/merge/"
+    if not knowledge_dir.startswith(prefix) or len(knowledge_dir) <= len(prefix):
+        raise ValueError("a knowledge_dir nem /merge/ alatti elérési út")
+    relative = knowledge_dir[len(prefix):]
+    if (relative.startswith("/") or not Path(relative).parts
+            or ".." in Path(relative).parts):
+        raise ValueError("érvénytelen knowledge_dir elérési út")
+    print(relative)
+except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError) as exc:
+    print(f"HIBA: {exc}", file=sys.stderr)
+    raise SystemExit(2)
+PY
+) || exit $?
+    KNOWLEDGE_DIR="$ROOT_DIR/$kb_root"
+    TXT_DIR="$KNOWLEDGE_DIR"
+    selected_kb_root=$kb_root
+    PDF_ARCHIVE_DIR="$ROOT_DIR/$kb_root-archive"
+    echo "=> Tudásbázis: $selected_kb ($KNOWLEDGE_DIR)"
+fi
+
 mkdir -p "$KNOWLEDGE_DIR" "$TXT_DIR" "$PDF_ARCHIVE_DIR"
 
 if [[ "$mode" == fresh ]]; then
     if [[ "$assume_yes" != true ]]; then
-        printf 'FIGYELMEZTETÉS: a --fresh törli a knowledge/, knowledge-txt/ és pdf-archive/ teljes tartalmát. Folytatod? [y/N] '
+        printf 'FIGYELMEZTETÉS: a --fresh törli a kiválasztott bázis forrás-, TXT- és archive-mappáit. Folytatod? [y/N] '
         confirmation=""
         read -r confirmation || true
         case "$confirmation" in
@@ -106,8 +168,24 @@ if [[ "$mode" == fresh ]]; then
                 ;;
         esac
     fi
-    find "$KNOWLEDGE_DIR" "$TXT_DIR" "$PDF_ARCHIVE_DIR" \
-        -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+    fresh_dirs=()
+    for dir in "$KNOWLEDGE_DIR" "$TXT_DIR" "$PDF_ARCHIVE_DIR"; do
+        duplicate=false
+        for existing in "${fresh_dirs[@]}"; do
+            if [[ "$dir" == "$existing" ]]; then
+                duplicate=true
+                break
+            fi
+        done
+        if [[ "$duplicate" == false ]]; then
+            fresh_dirs+=("$dir")
+        fi
+    done
+    for dir in "${fresh_dirs[@]}"; do
+        if [[ -d "$dir" ]]; then
+            find "$dir" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+        fi
+    done
     echo "A forráskönyvtárak ki lettek üríve."
 fi
 
@@ -340,6 +418,33 @@ write_title() {
     printf '%s\n' "$title" > "$destination"
 }
 
+cleanup_download() {
+    rm -f -- "$raw_path" "$converted_path" "$sidecar_path" "$title_path"
+    if [[ "$kind" == pdf && -n "$selected_kb_root" ]]; then
+        rm -f -- "$PDF_ARCHIVE_DIR/$filename"
+    fi
+    if [[ -n "$converted_sidecar_path" ]]; then
+        rm -f -- "$converted_sidecar_path"
+    fi
+}
+
+convert_kb_pdf() {
+    local relative_path=$1
+    if [[ -z "$selected_kb_root" ]]; then
+        return 0
+    fi
+    if ! command -v docker >/dev/null 2>&1; then
+        echo "HIBA: a PDF-konverzióhoz a docker is szükséges." >&2
+        return 1
+    fi
+    echo "=> PDF-konverzió [$selected_kb]: $relative_path"
+    (cd "$ROOT_DIR" && docker compose run --rm --no-deps \
+        -e PDF_IN="/merge/$selected_kb_root" \
+        -e TXT_OUT="/merge/$selected_kb_root" \
+        -e PDF_ARCHIVE="/merge/$selected_kb_root-archive" \
+        pdf-prep)
+}
+
 downloaded=0
 skipped=0
 failed=0
@@ -452,30 +557,37 @@ while IFS= read -r line || [[ -n "$line" ]]; do
         ((failed += 1))
         continue
     fi
+    if [[ "$kind" == pdf && -n "$selected_kb_root" ]]; then
+        if ! convert_kb_pdf "$filename"; then
+            cleanup_download
+            ((failed += 1))
+            continue
+        fi
+        if [[ ! -s "$converted_path" ]]; then
+            echo "HIBA: a PDF-konverzió nem hozott létre szöveget: $url" >&2
+            cleanup_download
+            ((failed += 1))
+            continue
+        fi
+    fi
     if [[ "$kind" == html ]] && ! mv -- "$converted_temp" "$converted_path"; then
-        rm -f -- "$raw_path"
+        cleanup_download
         echo "HIBA: a konvertált fájl nem menthető: $converted_path" >&2
         ((failed += 1))
         continue
     fi
     if ! write_url "$sidecar_path" "$url"; then
-        rm -f -- "$raw_path"
-        if [[ "$kind" == html ]]; then
-            rm -f -- "$converted_path"
-        fi
+        cleanup_download
         ((failed += 1))
         continue
     fi
     if [[ -n "$converted_sidecar_path" ]] && ! write_url "$converted_sidecar_path" "$url"; then
-        rm -f -- "$raw_path" "$converted_path" "$sidecar_path"
+        cleanup_download
         ((failed += 1))
         continue
     fi
     if ! write_title "$title_path" "$title"; then
-        rm -f -- "$raw_path" "$sidecar_path"
-        if [[ "$kind" == html ]]; then
-            rm -f -- "$converted_path" "$converted_sidecar_path"
-        fi
+        cleanup_download
         ((failed += 1))
         continue
     fi

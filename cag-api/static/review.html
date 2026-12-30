@@ -40,6 +40,10 @@ label.language-switch{display:inline-flex;align-items:center;gap:6px;flex:0 0 au
 <a href="/" data-i18n="admin.back">← Vissza a kérdésekhez</a>
 <div class="page-actions">
 <label class="language-switch">
+<span data-i18n="knowledge.base">Tudásbázis</span>
+<select id="knowledge-base" data-i18n-aria-label="knowledge.base"></select>
+</label>
+<label class="language-switch">
 <span data-i18n="language.interface">Felület nyelve</span>
 <select id="interface-language" data-i18n-aria-label="language.interface">
 <option value="hu" data-i18n="language.hu">Magyar</option>
@@ -53,7 +57,7 @@ label.language-switch{display:inline-flex;align-items:center;gap:6px;flex:0 0 au
 </div>
 </div>
 <h1 data-i18n="admin.title">Tudáskezelés</h1>
-<p data-i18n="admin.intro">Az elfogadott állításokat a következő indításkor tölti be a CAG. A visszavonás is akkor lép életbe.</p>
+<p data-i18n="admin.intro">A kiválasztott tudásbázis módosításait a következő indításkor tölti be a CAG. A visszavonás is akkor lép életbe.</p>
 <p class="override-note"><strong data-i18n="admin.overrideNoteTitle">Fontos: felülírás</strong> <span data-i18n="admin.overrideNote">A Felülírandó forrás mezőbe azt az azonosítót írd, amelyet az új állítás felülír (például D003). Üresen hagyva csak kiegészítő ismeret lesz.</span></p>
 <form id="access">
 <label><span data-i18n="admin.key">Adminisztrátori kulcs</span><input type="password" id="key" autocomplete="off" required></label>
@@ -97,6 +101,48 @@ const actions = {
 let rows = [];
 let loaded = false;
 const drafts = new Map();
+const reviewPrefix = location.pathname.includes('/admin/knowledge')
+  ? location.pathname.slice(0, location.pathname.indexOf('/admin/knowledge')) : '';
+const knowledgeBaseKey = 'cag.knowledgeBase';
+const knowledgeBaseSelect = $('knowledge-base');
+let defaultKnowledgeBaseId = 'default';
+
+function knowledgeBasePath(base) {
+  return base && base !== defaultKnowledgeBaseId
+    ? `/kb/${encodeURIComponent(base)}/admin/knowledge` : '/admin/knowledge';
+}
+
+async function loadKnowledgeBases() {
+  try {
+    const res = await fetch('/knowledge', { cache: 'no-store' });
+    if (!res.ok) return;
+    const payload = await res.json();
+    const bases = payload.knowledge_bases || [];
+    if (!bases.length) return;
+    defaultKnowledgeBaseId = payload.default_knowledge_base_id || bases[0].id;
+    knowledgeBaseSelect.replaceChildren(...bases.map(base => {
+      const option = document.createElement('option');
+      option.value = base.id;
+      option.textContent = base.name;
+      return option;
+    }));
+    const pathBase = reviewPrefix.startsWith('/kb/')
+      ? decodeURIComponent(reviewPrefix.slice('/kb/'.length)) : defaultKnowledgeBaseId;
+    const selected = bases.some(base => base.id === pathBase)
+      ? pathBase : (payload.knowledge_base_id || bases[0].id);
+    knowledgeBaseSelect.value = selected;
+    localStorage.setItem(knowledgeBaseKey, selected);
+  } catch (_) {
+    knowledgeBaseSelect.disabled = true;
+  }
+}
+
+knowledgeBaseSelect.addEventListener('change', () => {
+  const base = knowledgeBaseSelect.value;
+  localStorage.setItem(knowledgeBaseKey, base);
+  location.assign(knowledgeBasePath(base));
+});
+loadKnowledgeBases();
 
 function state(record) {
   if (record.status === 'approved') {
@@ -114,7 +160,7 @@ function translatedError(error, key, values = {}) {
 }
 
 async function request(path, data) {
-  const res = await fetch('/admin/items' + path, {
+  const res = await fetch(reviewPrefix + '/admin/items' + path, {
     method: data ? 'POST' : 'GET',
     headers: { 'X-Review-Key': $('key').value.trim(), 'Content-Type': 'application/json' },
     body: JSON.stringify(data),

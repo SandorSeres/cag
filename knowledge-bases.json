@@ -1,0 +1,24 @@
+[
+  {
+    "id": "default",
+    "name": "AI assisted IT",
+    "knowledge_dir": "/knowledge-all",
+    "merge_sources": ["/knowledge-src", "/knowledge-txt"]
+  },
+  {
+    "id": "ai-java",
+    "name": "AI assisted Java development",
+    "knowledge_dir": "/merge/knowledge-ai-java",
+    "review_dir": "/review/ai-java",
+    "cache_dir": "/review/ai-java",
+    "merge_sources": ["/merge/knowledge-ai-java"]
+  },
+  {
+    "id": "ai-delphi",
+    "name": "AI assisted Delphi development",
+    "knowledge_dir": "/merge/knowledge-ai-delphi",
+    "review_dir": "/review/ai-delphi",
+    "cache_dir": "/review/ai-delphi",
+    "merge_sources": ["/merge/knowledge-ai-delphi"]
+  }
+]

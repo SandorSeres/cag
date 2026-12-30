@@ -33,8 +33,8 @@ HEADER = (
 )
 
 
-def version():
-    value = os.getenv("CAG_DENOISE_VERSION", "3")
+def version(value=None):
+    value = os.getenv("CAG_DENOISE_VERSION", "3") if value is None else str(value)
     if value not in ("1", "2", "3"):
         raise ValueError("CAG_DENOISE_VERSION must be 1, 2 or 3")
     return int(value)

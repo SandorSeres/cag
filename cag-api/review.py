@@ -261,14 +261,14 @@ class Review:
         if not secrets.compare_digest(x_review_key.encode(), self.secret.encode()):
             raise HTTPException(403, "Hibás adminisztrátori kulcs.")
 
-    def install(self, app):
+    def install(self, app, prefix=""):
         private = [Depends(self.verify)]
 
-        @app.get("/admin/knowledge")
+        @app.get(prefix + "/admin/knowledge")
         def admin():
             return FileResponse(Path(__file__).parent / "static" / "review.html")
 
-        @app.post("/suggestions", status_code=201)
+        @app.post(prefix + "/suggestions", status_code=201)
         def submit(s: Suggestion):
             if not s.statement.strip():
                 raise HTTPException(422, "Üres javaslat.")
@@ -282,7 +282,7 @@ class Review:
                            (supersedes, effective_at, version, row.lastrowid))
                 return {"id": code(row.lastrowid)}
 
-        @app.get("/admin/items", dependencies=private)
+        @app.get(prefix + "/admin/items", dependencies=private)
         def items(response: Response):
             response.headers["Cache-Control"] = "no-store"
             with self.db() as db:
@@ -296,7 +296,7 @@ class Review:
                     records[event["item"]]["events"].append(dict(event))
                 return list(records.values())
 
-        @app.post("/admin/items/{number}/{action}", dependencies=private)
+        @app.post(prefix + "/admin/items/{number}/{action}", dependencies=private)
         def decide(number: int, action: str, decision: Decision):
             if action == "delete":
                 clean(decision.reviewer)

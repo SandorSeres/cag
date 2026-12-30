@@ -21,6 +21,9 @@ services:
       - ./knowledge:/pdf-in
       - ./knowledge-txt:/txt-out
       - ./pdf-archive:/archive
+      # Additional knowledge bases are converted by the same one-shot container.
+      # The fetch script overrides PDF_IN/TXT_OUT/PDF_ARCHIVE for each KB.
+      - .:/merge
 
   # Offline navigation/relationship maps: independent switches; unchanged blocks are reused.
   # Derived data lives in review-data, not in the original or merged knowledge trees.
@@ -43,10 +46,13 @@ services:
       - CAG_SEMANTIC_DENOISE=${CAG_SEMANTIC_DENOISE:-1}
       - CAG_DENOISE_VERSION=${CAG_DENOISE_VERSION:-3}
       - CAG_DENOISE_DIR=/review/semantic-denoise
+      - CAG_KNOWLEDGE_BASES=${CAG_KNOWLEDGE_BASES:-}
+      - REVIEW_DIR=/review
       - CAG_REASONING_EFFORT=${CAG_REASONING_EFFORT:-low}
     volumes:
       - ./knowledge:/knowledge-src:ro
       - ./knowledge-txt:/knowledge-txt:ro
+      - .:/merge:ro
       - review-data:/review
     extra_hosts:
       - "host.docker.internal:host-gateway"
@@ -70,6 +76,7 @@ services:
       - CAG_SEMANTIC_DENOISE=${CAG_SEMANTIC_DENOISE:-1}
       - CAG_DENOISE_VERSION=${CAG_DENOISE_VERSION:-3}
       - CAG_DENOISE_DIR=/review/semantic-denoise
+      - CAG_KNOWLEDGE_BASES=${CAG_KNOWLEDGE_BASES:-}
       - CAG_KNOWLEDGE_MAP=${CAG_KNOWLEDGE_MAP:-1}
       - CAG_MAP_MAX_TOKENS=${CAG_MAP_MAX_TOKENS:-20000}
       - CAG_RELATION_MAX_TOKENS=${CAG_RELATION_MAX_TOKENS:-20000}

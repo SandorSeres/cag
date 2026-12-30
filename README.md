@@ -44,6 +44,18 @@ Az alapértelmezett mód is inkrementális, ezért a `--incremental` elhagyható
 forrásokat a script kihagyja és nem írja felül; csak az újakat tölti le. A `--restart`
 építés nélkül konvertálja az új PDF-eket és újraindítja a CAG-ot.
 
+Több tudásbázis esetén add meg a bázis azonosítóját. A `knowledge-bases.json`
+alapértelmezetten beolvasásra kerül, így nem kell külön exportálnod a konfigurációt:
+
+```bash
+./fetch-sources.sh --knowledge-base ai-java --restart urls-java.txt
+./fetch-sources.sh --knowledge-base ai-delphi --restart urls-delphi.txt
+```
+
+A `--kb` rövidítés is használható. Ha két bázist egyszerre szeretnél letölteni és csak
+utána egyszer újraindítani, használd mindkét parancsnál a `--no-restart` opciót, majd
+futtasd a `./start.sh`-t.
+
 ### Teljes újra inicializálás
 
 Ha a teljes tudásbázist az URL-listában szereplő forrásokra szeretnéd cserélni:
@@ -52,11 +64,13 @@ Ha a teljes tudásbázist az URL-listában szereplő forrásokra szeretnéd cser
 ./fetch-sources.sh --fresh --restart urls.txt
 ```
 
-A `--fresh` **törli a `knowledge/`, `knowledge-txt/` és `pdf-archive/` teljes tartalmát**,
-majd az URL-listából letölti és konvertálja az új forrásokat. Előtte készíts biztonsági
-mentést. A parancs interaktívan megerősítést kér; automatizált futtatáshoz add hozzá a
-`--yes` opciót: `./fetch-sources.sh --fresh --yes --restart urls.txt`. A `review-data`
-kötetet (a jóváhagyásokat és a dokumentumazonosítókat) a script nem törli.
+A `--fresh` **törli a kiválasztott bázis forrás-, TXT- és archive-mappáinak teljes tartalmát**.
+Alapértelmezett bázisnál ez a `knowledge/`, `knowledge-txt/` és `pdf-archive/`; egy
+`--knowledge-base` választásnál a megfelelő bázis mappái. Utána az URL-listából letölti
+és konvertálja az új forrásokat. Előtte készíts biztonsági mentést. A parancs interaktívan
+megerősítést kér; automatizált futtatáshoz add hozzá a `--yes` opciót:
+`./fetch-sources.sh --fresh --yes --restart urls.txt`. A `review-data` kötetet (a
+jóváhagyásokat és a dokumentumazonosítókat) a script nem törli.
 
 ## Felület
 
@@ -137,16 +151,21 @@ a HTML-ből UTF-8 TXT készül. A letöltött forrás URL-jét a `<fájlnév>.ur
 címet a `<fájlnév>.title` mellékfájl tárolja, így a forráslista és a kattintható link
 is a megadott értékeket használja.
 
-A `--restart` vagy a fenti manuális parancs futtatásakor a `pdf-prep` konvertálja a PDF-et,
-az eredetit pedig a `pdf-archive/` mappába helyezi. A `--restart` építés nélkül újraindítja
-a CAG-ot. Ha nem adod meg, a letöltés után ezt futtathatod kézzel:
+A default bázisnál a `--restart` vagy a fenti manuális parancs futtatásakor a `pdf-prep`
+konvertálja a PDF-et, az eredetit pedig a `pdf-archive/` mappába helyezi. A
+`--knowledge-base ai-java` vagy `--knowledge-base ai-delphi` választásnál a PDF már a
+letöltéskor konvertálódik a kiválasztott bázis mappájába, az eredeti pedig a
+`knowledge-ai-java-archive/` vagy `knowledge-ai-delphi-archive/` mappába kerül. A
+`--restart` építés nélkül újraindítja a CAG-ot. Ha nem adod meg, a letöltés után ezt
+futtathatod kézzel:
 
 ```bash
 docker compose up -d --no-build --force-recreate pdf-prep knowledge-prep cag-api
 ```
 
-A `--no-restart` opció csak a letöltést és a HTML-konverziót végzi el; a konténert nem
-indítja újra.
+A `--no-restart` opció nem indítja újra a konténert. A default bázisnál a PDF-konverziót
+akkor a későbbi `pdf-prep` futtatás végzi el; a kiválasztott nem default bázisnál a
+letöltés során már elvégzi a PDF-konverziót is.
 
 A `knowledge-txt/` (konvertált szöveg), `pdf-archive/` (archivált PDF-ek) és a belső
 `knowledge-all/` mind generált, egyik sincs a gitben — csak a `knowledge/` a te helyi anyagod.
@@ -278,6 +297,88 @@ Ellenőrzéshez futtasd a `curl -fsS localhost:8091/knowledge | jq '{shared_sess
 parancsot. A `--shared 2` esetén mindkét érték 2. Ezután két egyidejű kérdésnél
 ellenőrizd a Basalt naplójában a slotokat és a `pp=.../...c` gyorsítótár-találatokat.
 
+### Több tudásbázis
+
+A `CAG_KNOWLEDGE_BASES` legfeljebb négy elemből álló JSON tömb. Az első elem a
+default bázis; üres érték esetén a meglévő egybázisos beállítás marad érvényben.
+A `knowledge_dir` a gateway által olvasott `.md`/`.txt` fa. A `review_dir` és a
+`cache_dir` bázisonként elkülöníti a jóváhagyásokat, a hierarchikus térképet,
+a relációs térképet és a denoise checkpointokat. A `merge_sources` a map-előkészítő
+bemeneti fájljait jelöli; ha elmarad, a `knowledge_dir` használatos.
+
+Példa (a repó a konténerben `/merge` alatt látható):
+
+```bash
+export CAG_KNOWLEDGE_BASES='[
+  {"id":"scrum","name":"Scrum","knowledge_dir":"/knowledge-all"},
+  {"id":"it","name":"IT tudás","knowledge_dir":"/merge/knowledge-it",
+   "review_dir":"/review/it","cache_dir":"/review/it",
+   "merge_sources":["/merge/knowledge-it"]}
+]'
+export CAG_SHARED_SESSIONS=4
+./start.sh
+```
+
+A további bázisokhoz a `/merge` alatt vagy külön mountolt `.md`/`.txt` fákat adj meg.
+A `fetch-sources.sh --knowledge-base ID` a bázis `knowledge_dir` `/merge/` alatti útját
+a repó megfelelő helyi mappájához, a TXT-t pedig ugyanabba a fához írja. A PDF-ek
+archivált változata a megfelelő `*-archive` mellékmappába kerül. A UI-ban egy single-select
+választja ki a bázist, a választás a `localStorage`-ban marad. API-kérésben a
+`knowledge_base` (vagy `knowledge_base_id`) mező adja meg az azonosítót. A
+bázisonkénti jóváhagyási oldal `/kb/<id>/admin/knowledge`; a default oldal
+változatlanul `/admin/knowledge`. Az admin felületen is külön tudásbázis-
+választó van; a lista betöltése és a módosítások jóváhagyása a kiválasztott
+bázis adminisztrátori kulcsával és adataival történik.
+
+A fő UI és az admin felület választója ugyanazt a `cag.knowledgeBase`
+`localStorage` értéket használja. Az admin választójának módosítása a megfelelő
+bázisú oldalra navigál; a betöltött lista és minden jóváhagyás, visszavonás vagy
+törlés csak ezt a bázist érinti. A fő UI-ban beküldött javítás szintén a
+kérdés indításakor kiválasztott bázishoz tartozik.
+
+Minden bázisnak saját `review_dir` adathalmaza van: `knowledge.db`
+(javaslatok és döntések), `approved-knowledge.md` (jóváhagyott export) és `admin.key`.
+Ezek nem oszthatók meg bázisok között. A jóváhagyás és a visszavonás csak a
+következő gateway-indításkor kerül be a kiválasztott bázis promptjába; másik
+bázis promptját nem módosítja.
+
+Nem kell egy fájlba tudásbázisonkénti szekciókat írni. Készíts külön mappát
+minden bázishoz, és abban tarthatod a saját `.md`/`.txt` fájljaidat. Például:
+
+```bash
+mkdir -p knowledge-scrum knowledge-it
+printf '[P01]\nScrum tudás.\n' > knowledge-scrum/scrum.txt
+printf '[P01]\nIT tudás.\n' > knowledge-it/it.txt
+export CAG_KNOWLEDGE_BASES='[
+  {"id":"scrum","name":"Scrum","knowledge_dir":"/merge/knowledge-scrum",
+   "review_dir":"/review/scrum","cache_dir":"/review/scrum",
+   "merge_sources":["/merge/knowledge-scrum"]},
+  {"id":"it","name":"IT tudás","knowledge_dir":"/merge/knowledge-it",
+   "review_dir":"/review/it","cache_dir":"/review/it",
+   "merge_sources":["/merge/knowledge-it"]}
+]'
+export CAG_SHARED_SESSIONS=4
+./start.sh
+```
+
+A `/merge` a repó gyökere a konténerekben, ezért a fenti mappák a gazdagépen
+a `knowledge-scrum/` és `knowledge-it/` könyvtárak. A `knowledge_dir` a
+gateway által olvasott fa, a `merge_sources` pedig a térképek előkészítésének
+bemenete; mindkettőt a saját bázis mappájára állítsd. A meglévő `knowledge/`
+alapbázis megtartásához az első elem maradhat `/knowledge-all` is.
+
+Minden bázis két stabil logikai munkamenetet (`kb-<id>-1`, `kb-<id>-2`) használ.
+Több bázis esetén `CAG_SHARED_SESSIONS=2–4` szükséges; két teljesen bemelegített
+bázishoz `4` kell, az `./start.sh` alapértéke (`2`) ezért ilyenkor `4`-re állítandó.
+Négy sloton legfeljebb két teljes bázis maradhat bent; a többi bázis visszatöltése
+újra előfeldolgozást okozhat. A Basalt 0.11.0 nem ad explicit KV-cache mentés/
+visszatöltés API-t, ezért a CAG a stabil munkamenet-azonosítókra és a Basalt
+lemezes conversation-cache-re épít. Ahhoz a modell szerver konfigurációjában
+be kell kapcsolni a `conversation-cache-disk-mib` és `conversation-cache-dir`
+beállítást, és ellenőrizni kell a `/metrics` `conversation.disk_mib` értékét.
+A CAG ezt a szerveroldali beállítást nem írja felül; disk cache nélkül a
+bázisváltás hideg prefixfeldolgozással járhat.
+
 ## Beállítás
 
 Mindegyik a `docker-compose.yml`-ben van, és a shellből felülírható:
@@ -293,6 +394,7 @@ Mindegyik a `docker-compose.yml`-ben van, és a shellből felülírható:
 | `CAG_MAP_MAX_TOKENS` | `20000` | a térkép további felső korlátja |
 | `CAG_MAP_REVISION` | `1` | mindkét térkép revíziója; növeld, ha az azonos néven kiszolgált modell változik |
 | `CAG_SHARED_SESSIONS` | `2` (Compose és `start.sh`; közvetlen app `0`) | `0` kikapcsolja a megosztott módot; `1–4` előmelegített munkamenetet és ezzel együtt a párhuzamosságot állítja be |
+| `CAG_KNOWLEDGE_BASES` | üres (egy default bázis) | legfeljebb 4 bázis JSON listája; lásd a fenti példát |
 | `CAG_SESSION_AFFINITY` | `false` | `true` esetén közös `x-session-id` fejléc a modellhívásokon |
 | `CAG_CONCURRENCY` | `2` (Compose; közvetlen app `1`) | megosztott módban a `CAG_SHARED_SESSIONS` felülírja; `0` esetén ez a párhuzamossági korlát |
 | `CAG_REASONING_EFFORT` | `low` | szerver/model-specifikus érték; a shellben felülírható, `none` = mező kihagyva |

@@ -53,6 +53,8 @@
   #admin { margin-right:auto; }
   .language-switch { display:inline-flex; align-items:center; gap:6px; font-size:13px; color:var(--dim); }
   .language-switch select { background:var(--bot); color:var(--fg); border:1px solid var(--line); border-radius:8px; padding:6px 8px; font:inherit; }
+  .knowledge-switch { display:inline-flex; align-items:center; gap:6px; font-size:13px; color:var(--dim); }
+  .knowledge-switch select { max-width:260px; background:var(--bot); color:var(--fg); border:1px solid var(--line); border-radius:8px; padding:6px 8px; font:inherit; }
   .theme-switch { display:inline-flex; gap:4px; }
   .theme-choice { background:var(--bot); color:var(--fg); border:1px solid var(--line); padding:6px 9px; }
   .theme-choice.active { background:var(--button); color:var(--button-fg); }
@@ -65,6 +67,10 @@
       <img class="brand-logo" src="/vizslaai.png" alt="VIZSLA AI" width="2172" height="724">
       <div class="header-controls">
         <a hidden id="admin" href="/admin/knowledge" data-i18n="chat.admin">Tudáskezelés</a>
+        <label class="knowledge-switch">
+          <span data-i18n="knowledge.base">Tudásbázis</span>
+          <select id="knowledge-base" data-i18n-aria-label="knowledge.base"></select>
+        </label>
         <label class="language-switch">
           <span data-i18n="language.interface">Felület nyelve</span>
           <select id="interface-language" data-i18n-aria-label="language.interface">
@@ -103,6 +109,8 @@ const { t, setTranslatedText } = CAGUI;
 const adminLink = document.querySelector('#admin');
 const log = document.getElementById('log');
 const statusEl = document.getElementById('status');
+const knowledgeBaseSelect = document.getElementById('knowledge-base');
+let defaultKnowledgeBaseId = 'default';
 const input = document.getElementById('q');
 const send = document.getElementById('send');
 const problem = document.getElementById('problem');
@@ -121,6 +129,7 @@ input.addEventListener('keydown', event => {
 });
 
 const conversationKey = 'cag.conversationId';
+const knowledgeBaseKey = 'cag.knowledgeBase';
 let conversationId = localStorage.getItem(conversationKey);
 if (!conversationId) {
   conversationId = crypto.randomUUID();
@@ -141,7 +150,12 @@ function showProposalError(error) {
   }
 }
 
-function suggest(answer, question, answerText) {
+function knowledgeBasePath(base, suffix) {
+  return base && base !== defaultKnowledgeBaseId
+    ? `/kb/${encodeURIComponent(base)}${suffix}` : suffix;
+}
+
+function suggest(answer, question, answerText, knowledgeBase) {
   if (adminLink.hidden) return;
   const btn = document.createElement('button');
   btn.className = 'suggest';
@@ -163,7 +177,7 @@ function suggest(answer, question, answerText) {
       }
       submit.disabled = true;
       try {
-        const res = await fetch('/suggestions', {
+        const res = await fetch(knowledgeBasePath(knowledgeBase, '/suggestions'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ statement: fact.value, evidence: evidence.value, question, answer: answerText })
@@ -192,7 +206,9 @@ function statusPart(key, values) {
 function renderStatus(k) {
   statusEl.removeAttribute('data-i18n');
   statusEl.removeAttribute('data-i18n-values');
-  statusEl.replaceChildren(statusPart('status.ready', {
+  statusEl.replaceChildren(statusPart('status.base', {
+    name: k.knowledge_base_name || k.knowledge_base_id || ''
+  }), statusPart('status.ready', {
     estimated: k.estimated_tokens,
     max: k.max_tokens
   }));
@@ -214,10 +230,33 @@ function renderStatus(k) {
 
 async function refreshStatus() {
   try {
-    const res = await fetch('/knowledge');
+    const selected = knowledgeBaseSelect.value || localStorage.getItem(knowledgeBaseKey);
+    const query = selected ? `?knowledge_base=${encodeURIComponent(selected)}` : '';
+    let res = await fetch('/knowledge' + query);
+    if (!res.ok && selected) {
+      res = await fetch('/knowledge');
+    }
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const k = await res.json();
+    const bases = k.knowledge_bases || [];
+    if (bases.length) {
+      const desired = knowledgeBaseSelect.value || localStorage.getItem(knowledgeBaseKey) || k.knowledge_base_id;
+      knowledgeBaseSelect.replaceChildren(...bases.map(base => {
+        const option = document.createElement('option');
+        option.value = base.id;
+        option.textContent = base.name;
+        return option;
+      }));
+      if (!bases.some(base => base.id === desired)) {
+        knowledgeBaseSelect.value = k.knowledge_base_id || bases[0].id;
+      } else {
+        knowledgeBaseSelect.value = desired;
+      }
+      localStorage.setItem(knowledgeBaseKey, knowledgeBaseSelect.value);
+    }
+    defaultKnowledgeBaseId = k.default_knowledge_base_id || 'default';
     adminLink.hidden = !k.review_enabled;
+    adminLink.href = knowledgeBasePath(k.knowledge_base_id, '/admin/knowledge');
     renderStatus(k);
   } catch (_) {
     statusEl.removeAttribute('data-i18n-values');
@@ -359,6 +398,7 @@ document.getElementById('f').addEventListener('submit', async event => {
   event.preventDefault();
   const question = input.value.trim();
   if (!question) return;
+  const requestKnowledgeBase = knowledgeBaseSelect.value || null;
   input.value = '';
   resizeQuestionInput();
   send.disabled = true;
@@ -399,7 +439,8 @@ document.getElementById('f').addEventListener('submit', async event => {
     const res = await fetch('/ask/stream', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ question, conversation_id: conversationId })
+      body: JSON.stringify({ question, conversation_id: conversationId,
+        knowledge_base: requestKnowledgeBase })
     });
     if (!res.ok || !res.body) throw new Error('HTTP ' + res.status);
 
@@ -457,7 +498,7 @@ document.getElementById('f').addEventListener('submit', async event => {
           }
           showSources(answer, eventData.sources);
           showExports(answer, eventData.answer);
-          suggest(answer, question, answerText.textContent);
+          suggest(answer, question, answerText.textContent, requestKnowledgeBase);
           clearInterval(timer);
           showThinkingDone();
           const seconds = ((performance.now() - startedAt) / 1000).toFixed(1);
@@ -509,6 +550,10 @@ document.getElementById('f').addEventListener('submit', async event => {
 });
 
 refreshStatus();
+knowledgeBaseSelect.addEventListener('change', () => {
+  localStorage.setItem(knowledgeBaseKey, knowledgeBaseSelect.value);
+  refreshStatus();
+});
 resizeQuestionInput();
 input.focus();
 </script>

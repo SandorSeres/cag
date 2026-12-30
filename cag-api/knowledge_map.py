@@ -8,6 +8,7 @@ from pathlib import Path
 
 import httpx
 import tiktoken
+from knowledge_bases import load_specs
 
 SCHEMA = 2
 PAGE = re.compile(r"\[P(\d+)\]")
@@ -305,72 +306,102 @@ def render(documents, cache, model, revision, count, budget):
     return core, tail, stats
 
 
-def layer_cache_dir(flag, directory):
+UNSET = object()
+
+
+def layer_cache_dir(flag, directory, enabled=None, cache=UNSET):
     """Both offline layers default on when their cache directory is configured."""
-    enabled = os.getenv(flag, "1")
+    if isinstance(enabled, bool):
+        enabled = "1" if enabled else "0"
+    else:
+        enabled = os.getenv(flag, "1") if enabled is None else str(enabled)
     if enabled not in ("0", "1"):
         raise ValueError(f"{flag} must be 0 or 1")
-    cache = os.getenv(directory)
+    cache = os.getenv(directory) if cache is UNSET else cache
     return Path(cache) if enabled == "1" and cache else None
 
 
-def main():
-    cache = layer_cache_dir("CAG_KNOWLEDGE_MAP", "CAG_MAP_DIR")
-    relation_cache = layer_cache_dir("CAG_RELATION_MAP", "CAG_RELATION_DIR")
-    denoise_cache = layer_cache_dir("CAG_SEMANTIC_DENOISE", "CAG_DENOISE_DIR") if relation_cache is not None else None
+def _setting(spec, key, default=None):
+    return spec[key] if key in spec else os.getenv(key, default)
+
+
+def prepare(spec, client, default=False):
+    kb_id = spec["id"]
+    roots = spec.get("merge_sources") or spec.get("sources")
+    if isinstance(roots, str):
+        roots = [root for root in roots.split(":") if root]
+    if not roots and default:
+        roots = [root for root in os.getenv("MERGE_SOURCES", "").split(":") if root]
+    if not roots:
+        roots = [spec["knowledge_dir"]]
+    cache = layer_cache_dir(
+        "CAG_KNOWLEDGE_MAP", "CAG_MAP_DIR",
+        enabled=_setting(spec, "CAG_KNOWLEDGE_MAP", "1"),
+        cache=_setting(spec, "CAG_MAP_DIR"))
+    relation_cache = layer_cache_dir(
+        "CAG_RELATION_MAP", "CAG_RELATION_DIR",
+        enabled=_setting(spec, "CAG_RELATION_MAP", "1"),
+        cache=_setting(spec, "CAG_RELATION_DIR"))
+    denoise_cache = layer_cache_dir(
+        "CAG_SEMANTIC_DENOISE", "CAG_DENOISE_DIR",
+        enabled=_setting(spec, "CAG_SEMANTIC_DENOISE", "1"),
+        cache=_setting(spec, "CAG_DENOISE_DIR")) if relation_cache is not None else None
     if cache is None:
-        print("knowledge-map: skipped (disabled or no cache directory)", flush=True)
+        print(f"knowledge-map [{kb_id}]: skipped (disabled or no cache directory)", flush=True)
     if relation_cache is None:
-        print("relation-map: skipped (disabled or no cache directory)", flush=True)
-    # Disabled layers neither call the model nor read, prune or write checkpoints.
+        print(f"relation-map [{kb_id}]: skipped (disabled or no cache directory)", flush=True)
     if cache is None and relation_cache is None:
         return
-    roots = [s for s in os.getenv("MERGE_SOURCES", "").split(":") if s]
-    if not roots:
-        roots = [os.environ["KNOWLEDGE_DIR"]]
-    model = os.getenv("LLM_MODEL", "shared-local")
-    revision = os.getenv("CAG_MAP_REVISION", "1")
+    model = spec.get("model") or _setting(spec, "LLM_MODEL", "shared-local")
+    revision = _setting(spec, "CAG_MAP_REVISION", "1")
+    effort = spec.get("reasoning_effort", _setting(spec, "CAG_REASONING_EFFORT", ""))
+    url = spec.get("llm_url") or os.environ["LLM_URL"]
     enc = tiktoken.get_encoding("o200k_base")
     count = lambda text: len(enc.encode_ordinary(text))
-    with httpx.Client(timeout=300, trust_env=False) as client:
-        if cache is not None:
-            stats = build(roots, cache, model, revision, count, lambda text: model_entry(
-                client, os.environ["LLM_URL"], model, text, os.getenv("CAG_REASONING_EFFORT", "")))
-            print("knowledge-map:", json.dumps(stats), flush=True)
-        if relation_cache is not None:
-            import relation_map
-            relation_stats = relation_map.build(
-                roots, relation_cache, model, revision, count,
-                lambda text: relation_map.model_entry(
-                    client, os.environ["LLM_URL"], model, text,
-                    os.getenv("CAG_REASONING_EFFORT", "")))
-            print("relation-map:", json.dumps(relation_stats), flush=True)
-            if denoise_cache is not None:
-                import semantic_denoise as v2
-                import semantic_denoise_v1 as v1
-                import semantic_consensus as v3
-                selected = v3.version()
-                url = os.environ["LLM_URL"]
-                effort = os.getenv("CAG_REASONING_EFFORT", "")
-                def complete(label, result):
-                    print(label + ":", json.dumps(result), flush=True)
-                    if result["failed_documents"]:
-                        raise RuntimeError("Incomplete " + label + "; retry preparation or disable CAG_SEMANTIC_DENOISE.")
-                if selected in (1, 3):
-                    complete("semantic-denoise V1", v1.build(
-                        roots, relation_cache, denoise_cache, model, revision, count,
-                        lambda text, candidates: v1.model_entry(client, url, model, text, candidates, effort)))
-                if selected in (2, 3):
-                    complete("semantic-denoise V2", v2.build(
-                        roots, relation_cache, v3.v2_root(denoise_cache, cache), model, revision, count,
-                        lambda text, candidates, context=None: v2.model_entry(
-                            client, url, model, text, candidates, effort, context), hierarchy_cache=cache))
-                if selected == 3:
-                    complete("semantic-denoise V3", v3.build(
-                        roots, relation_cache, denoise_cache, model, revision, count,
-                        lambda text, first, second, context: v3.model_entry(
-                            client, url, model, text, first, second, context, effort), hierarchy_cache=cache))
+    if cache is not None:
+        stats = build(roots, cache, model, revision, count, lambda text: model_entry(
+            client, url, model, text, effort))
+        print(f"knowledge-map [{kb_id}]:", json.dumps(stats), flush=True)
+    if relation_cache is not None:
+        import relation_map
+        relation_stats = relation_map.build(
+            roots, relation_cache, model, revision, count,
+            lambda text: relation_map.model_entry(client, url, model, text, effort))
+        print(f"relation-map [{kb_id}]:", json.dumps(relation_stats), flush=True)
+        if denoise_cache is not None:
+            import semantic_denoise as v2
+            import semantic_denoise_v1 as v1
+            import semantic_consensus as v3
+            selected = v3.version(_setting(spec, "CAG_DENOISE_VERSION", "3"))
 
+            def complete(label, result):
+                print(f"{label} [{kb_id}]:", json.dumps(result), flush=True)
+                if result["failed_documents"]:
+                    raise RuntimeError(f"Incomplete {label} for {kb_id}; retry preparation or disable denoising.")
+
+            if selected in (1, 3):
+                complete("semantic-denoise V1", v1.build(
+                    roots, relation_cache, denoise_cache, model, revision, count,
+                    lambda text, candidates: v1.model_entry(client, url, model, text, candidates, effort)))
+            if selected in (2, 3):
+                complete("semantic-denoise V2", v2.build(
+                    roots, relation_cache, v3.v2_root(denoise_cache, cache), model, revision, count,
+                    lambda text, candidates, context=None: v2.model_entry(
+                        client, url, model, text, candidates, effort, context), hierarchy_cache=cache))
+            if selected == 3:
+                complete("semantic-denoise V3", v3.build(
+                    roots, relation_cache, denoise_cache, model, revision, count,
+                    lambda text, first, second, context: v3.model_entry(
+                        client, url, model, text, first, second, context, effort), hierarchy_cache=cache))
+
+
+def main():
+    source_root = os.getenv(
+        "SOURCE_ROOT", str(Path(os.getenv("MERGE_SCRIPT", "/merge/merge-knowledge.py")).parent))
+    specs = load_specs(os.getenv("KNOWLEDGE_DIR", ""), os.getenv("REVIEW_DIR"), source_root)
+    with httpx.Client(timeout=300, trust_env=False) as client:
+        for index, spec in enumerate(specs):
+            prepare(spec, client, default=index == 0)
 
 
 if __name__ == "__main__":
